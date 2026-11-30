@@ -10,8 +10,9 @@ if ! command -v rustup > /dev/null; then
   export PATH="$HOME/.cargo/bin:$PATH"
 fi
 
-# Pinned: the linker below must be able to read the bitcode this rustc emits
-toolchain=1.100.0
+# Pinned: the linker below must be able to read the bitcode this rustc emits.
+# Kept at mise.toml's rust (the sandbox doesn't mount it); Renovate bumps both.
+toolchain=1.100.1
 rustup toolchain install --profile minimal --target wasm32-wasip2 "$toolchain"
 host="$(rustc +"$toolchain" -vV | sed -n 's/^host: //p')"
 lld="$(rustc +"$toolchain" --print sysroot)/lib/rustlib/$host/bin/rust-lld"
