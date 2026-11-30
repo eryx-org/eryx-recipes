@@ -14,6 +14,19 @@
   prConcurrentLimit: 10,
   prHourlyLimit: 4,
 
+  // pydantic-core's build.sh pins rust too (the wheels sandbox doesn't mount
+  // mise.toml); this keeps it in the Rust toolchain group below.
+  customManagers: [
+    {
+      customType: "regex",
+      managerFilePatterns: ["/^wheels/.+/build\\.sh$/"],
+      matchStrings: ["\\btoolchain=(?<currentValue>\\d+\\.\\d+\\.\\d+)\\n"],
+      depNameTemplate: "rust",
+      packageNameTemplate: "rust-lang/rust",
+      datasourceTemplate: "github-tags",
+    },
+  ],
+
   packageRules: [
     // Roll all GitHub Actions bumps into one PR.
     {
@@ -32,7 +45,7 @@
     // "rust-lang/rust".
     {
       groupName: "Rust toolchain",
-      matchManagers: ["mise"],
+      matchManagers: ["mise", "custom.regex"],
       matchDepNames: ["rust"],
     },
     // wasmtime (the smoke tests' runtime) and wit-bindgen (the C recipes'
