@@ -1,0 +1,5 @@
+version = "2.8.0-r.1"
+# pigz's tag is v2.8, which isn't MAJOR.MINOR.PATCH.
+upstream = "2.8.0"
+# pigz decompresses when it's run as gunzip, and writes to stdout too as zcat.
+names = ["gzip", "gunzip", "zcat"]

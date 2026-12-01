@@ -1,0 +1,76 @@
+# Build manifest for gzip (`gzip`, `gunzip`, `zcat`) as a WASI (wasip2)
+# component, via the C lane. Built by `mise run build-cli -- gzip`.
+#
+# Mark Adler's pigz, a gzip-compatible compressor (same format, options and
+# file handling as GNU gzip), built without threads (pigz's own `NOTHREAD`
+# build, its makefile's `pigzn`), against a wasm-built zlib. It's used here
+# rather than GNU gzip because pigz and zlib are under the zlib licence, so it
+# can go in the `eryx` namespace (GNU gzip is GPL-3.0-or-later). pigz picks
+# gunzip's and zcat's behaviour from argv[0] (see publish.toml's `names`).
+
+name = "gzip"
+description = "gzip — pigz, a gzip-compatible compressor, single-threaded (C, wasip2; zlib)"
+# SPDX expression for the upstream source, recorded in provenance.json: pigz
+# and its bundled zopfli (Apache-2.0) and zlib, which it statically links.
+license = "Zlib AND Apache-2.0"
+lang = "c"
+
+[source]
+repo = "https://github.com/madler/pigz/archive/refs/tags/v2.8.tar.gz"
+ref = "v2.8"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+dir = "scratch/gzip"
+
+# --- zlib, built to a wasip2 static lib before pigz ---
+# The same release as clis/gpl/git/git.toml's. sha256 of the release tarball,
+# as zlib.net publishes it.
+[[deps]]
+name = "zlib"
+url = "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
+ref = "1.3.1"
+sha256 = "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+license = "Zlib"
+dir = "scratch/gzip-zlib"
+system = "cmake"
+cmake_flags = [
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DZLIB_BUILD_EXAMPLES=OFF",
+]
+
+[build]
+# pigz's makefile's pigzn: pigz.c, try.c and zopfli, without yarn.c's threads.
+sources = [
+    "pigz.c", "try.c",
+    "zopfli/src/zopfli/deflate.c", "zopfli/src/zopfli/blocksplitter.c",
+    "zopfli/src/zopfli/tree.c", "zopfli/src/zopfli/lz77.c",
+    "zopfli/src/zopfli/cache.c", "zopfli/src/zopfli/hash.c",
+    "zopfli/src/zopfli/util.c", "zopfli/src/zopfli/squeeze.c",
+    "zopfli/src/zopfli/katajainen.c", "zopfli/src/zopfli/symbols.c",
+]
+cflags = [
+    "-O2",
+    "-DNOTHREAD",                     # pigz's single-threaded build
+    # try.c's exceptions are setjmp/longjmp. Use wasm exception handling with
+    # exnref: the legacy encoding needs an engine feature eryx doesn't enable.
+    "-mllvm", "-wasm-enable-sjlj",
+    "-mllvm", "-wasm-use-legacy-eh=false",
+    "-D_WASI_EMULATED_SIGNAL",        # signal() via the emulation lib
+    "-I{dep:zlib:src}",
+    "-I{dep:zlib:build}",             # zconf.h
+]
+link_flags = [
+    "-L{dep:zlib:build}",
+    # zlib's CMake only names its static library libz.a `if(UNIX)`, which the
+    # wasi-sdk toolchain isn't.
+    "-lzlibstatic",
+    "-lm",
+    "-lsetjmp",
+    "-lwasi-emulated-signal",
+]
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/gzip-component"
