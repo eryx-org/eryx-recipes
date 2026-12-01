@@ -1,0 +1,30 @@
+--- a/internal/fs/fs_real.go
++++ b/internal/fs/fs_real.go
+@@ -351,6 +351,13 @@ func (fs *realFS) readdir(dirname string) (entries []string, canonicalError error, originalError error) {
+ 	BeforeFileOpen()
+ 	defer AfterFileClose()
+ 	f, originalError := os.Open(dirname)
++	// Under WASI, a directory outside every preopened one (such as "/",
++	// when only "/proj" is mounted) can't be opened at all: the wasip3 Go
++	// fork says EBADF. The resolver walks down from "/" and treats a missing
++	// parent as a missing child, so read it as an empty directory.
++	if pathErr, ok := originalError.(*os.PathError); ok && pathErr.Unwrap() == syscall.EBADF {
++		return nil, nil, nil
++	}
+ 	canonicalError = fs.canonicalizeError(originalError)
+
+ 	// Stop now if there was an error
+@@ -403,6 +410,13 @@ func (fs *realFS) canonicalizeError(err error) error {
+ 		err = syscall.ENOENT
+ 	}
+
++	// Likewise, a file outside every preopened directory can't be opened
++	// (EBADF), so it's missing as far as esbuild can tell, and the resolver
++	// aborts on any error but ENOENT.
++	if err == syscall.EBADF {
++		err = syscall.ENOENT
++	}
++
+ 	return err
+ }
+

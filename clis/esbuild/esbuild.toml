@@ -1,0 +1,49 @@
+# Build manifest for esbuild, the JavaScript and TypeScript bundler, as a
+# WASI component. Built by `mise run build-cli -- esbuild`, which needs the
+# wasip3 Go fork (scripts/bootstrap-go-wasip3.sh, or set
+# ERYX_GO_WASIP3_ROOT), like gh.
+#
+# The CLI's one-shot builds and transforms are what this is for; --watch,
+# --serve and --service aren't expected to work. Reading stdin doesn't work
+# yet either: the wasip3 Go fork has no reads from fd 0, so transform a file
+# (`esbuild x.ts`, to stdout) rather than piping it in.
+#
+# clis/esbuild/patches/ fixes identifier names, which all read as the start
+# of their file under wasm32, and has directories outside the preopens read
+# as empty rather than as errors, so the resolver can walk down from /.
+
+name = "esbuild"
+description = "An extremely fast bundler for the web"
+license = "MIT"
+lang = "go"
+
+[source]
+repo = "https://github.com/evanw/esbuild.git"
+ref = "v0.28.2"
+commit = "609683d892977362a0f99026cb74b96263d728a9"
+dir = "scratch/esbuild"
+
+[build]
+package = "./cmd/esbuild"
+# Applies clis/esbuild/patches/esbuild-*.patch (see there).
+vendor_patch = "clis/esbuild/patches/patch-esbuild.sh"
+# esbuild's version is a constant in cmd/esbuild/version.go, so there's
+# nothing to set. `-s` drops the wasm name section.
+ldflags = "-s"
+
+[build.go_toolchain]
+# The wasip3 Go fork to build with, overriding eryx-build's default pin
+# (GoToolchain::default) until the next vars.eryx_rev bump picks it up. Must
+# match scripts/bootstrap-go-wasip3.sh, which CI builds the toolchain with.
+repo = "https://github.com/sd2k/go.git"
+ref = "wasip3-0.3.0-go1.27.4-branches-notetsleepg"
+commit = "d09b5e114a563faeda64feaeb6d1b0256ddc5641"
+
+[component]
+world = "command"
+
+[cwasm]
+enabled = false
+
+[output]
+dir = "scratch/esbuild-component"
