@@ -4,8 +4,10 @@
 #
 # - swc's .cargo/config.toml gives every target `-Zshare-generics=y`, a
 #   nightly-only flag (swc pins a nightly in rust-toolchain) that only speeds
-#   up its builds. The lane's pinned stable rustc refuses it, so drop it from
-#   [build]; the per-target tables don't apply to wasm32-wasip2.
+#   up its builds. The lane's pinned stable rustc refuses it, so drop it
+#   everywhere: from [build] for the wasm32-wasip2 build, and from the
+#   per-target tables too, since the notices' `cargo metadata` runs for the
+#   host (x86_64-unknown-linux-gnu, say).
 # - swc parallelises through par-core, which the swc binary (bindings/swc_cli,
 #   and the swc_cli_impl it calls) backs with chili. chili's pool starts its
 #   workers with thread::spawn, which wasip2 doesn't have, so the first
@@ -20,25 +22,16 @@ set -euo pipefail
 config=.cargo/config.toml
 [ -f "$config" ] && [ -f crates/swc_cli_impl/Cargo.toml ] || { echo "patch-swc-wasip2: swc sources not found (wrong dir?)" >&2; exit 1; }
 
-# replace FILE OLD NEW: replace the one literal occurrence of OLD with NEW,
-# failing if OLD isn't there exactly once (upstream changed).
-replace() {
-    OLD="$2" NEW="$3" perl -0pi -e '
-        my ($o, $n) = ($ENV{OLD}, $ENV{NEW});
-        my $count = () = /\Q$o\E/g;
-        die "patch-swc-wasip2: ERROR: expected one match in $ARGV, found $count:\n$o\n" unless $count == 1;
-        s/\Q$o\E/$n/;
-    ' "$1"
-}
-
 if grep -q 'eryx: no -Zshare-generics' "$config"; then
     echo "patch-swc-wasip2: already applied"
     exit 0
 fi
 
-replace "$config" \
-    $'rustflags    = ["-Zshare-generics=y"]\n' \
-    $'# eryx: no -Zshare-generics (nightly-only) for the stable toolchain\n'
+perl -0pi -e '
+    my $count = s/"-Zshare-generics=y",?\s*//g;
+    die "patch-swc-wasip2: ERROR: no -Zshare-generics=y in $ARGV\n" unless $count;
+    $_ = "# eryx: no -Zshare-generics (nightly-only) for the stable toolchain\n" . $_;
+' "$config"
 
 # par-core's backend: chili off WASI, rayon on it, in both crates.
 for toml in bindings/swc_cli/Cargo.toml crates/swc_cli_impl/Cargo.toml; do
