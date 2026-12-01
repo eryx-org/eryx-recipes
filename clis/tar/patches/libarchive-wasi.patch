@@ -1,0 +1,19 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1303,6 +1303,15 @@ IF(POSIX_REGEX_LIB MATCHES "^(AUTO|LIBC|LIBREGEX)$")
+   # from libc or libregex
+   #
+   FIND_PATH(REGEX_INCLUDE_DIR regex.h)
++  # eryx (WASI): wasi-sdk keeps libc's headers in include/<target>/, where
++  # FIND_PATH doesn't look, though the compiler finds regex.h there
++  # (HAVE_REGEX_H). REGEX_INCLUDE_DIR is only added to the include path when
++  # HAVE_REGEX_H isn't set, so any directory will do: without one, configure
++  # skips wasi-libc's regcomp, and fails looking for libgcc and PCRE.
++  IF(NOT REGEX_INCLUDE_DIR AND HAVE_REGEX_H)
++    SET(REGEX_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}" CACHE PATH
++      "regex.h is found by the compiler" FORCE)
++  ENDIF()
+   IF(REGEX_INCLUDE_DIR)
+     CHECK_FUNCTION_EXISTS_GLIBC(regcomp HAVE_REGCOMP_LIBC)
+     #
