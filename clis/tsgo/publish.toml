@@ -1,0 +1,3 @@
+version = "7.0.2-r.1"
+# source.ref is typescript-go's release tag, typescript/v7.0.2
+upstream = "7.0.2"

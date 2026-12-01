@@ -1,0 +1,53 @@
+# Build manifest for TypeScript's native compiler and type checker (`tsgo`,
+# the Go port, TypeScript 7) as a WASI component. Built by
+# `mise run build-cli -- tsgo`, which needs the wasip3 Go fork
+# (scripts/bootstrap-go-wasip3.sh, or set ERYX_GO_WASIP3_ROOT), like gh.
+#
+# The lib.*.d.ts files are embedded in the binary (internal/bundled, unless
+# built with `-tags noembed`), so nothing ships beside it. It fits under
+# wasm32's function cap (about 61,000, see gcx's manifest) as is.
+#
+# typescript-go was archived on 2026-09-01, after 7.0; 7.0.2 is its last
+# release, and development continues in microsoft/TypeScript (its tsc/
+# module). A 7.1 or later release would be built from there.
+#
+# At runtime tsgo needs only the project's directory and the component-model
+# async flags that clis/tsgo/smoke.sh passes: no network, and it spawns
+# nothing for `-p`/`--noEmit` (`--lsp` would run npm for type acquisition).
+
+name = "tsgo"
+description = "TypeScript native compiler and type checker"
+license = "Apache-2.0"
+lang = "go"
+
+[source]
+repo = "https://github.com/microsoft/typescript-go.git"
+ref = "typescript/v7.0.2"
+commit = "2bd066d87f5bafd315be9f40889d0a60b9e58e0b"
+dir = "scratch/typescript-go"
+
+[build]
+package = "./cmd/tsgo"
+# wasm32 is case-sensitive, like wasm, rather than asking os.Executable.
+vendor_patch = "clis/tsgo/patches/patch-tsgo.sh"
+# `-s` drops the wasm name section; Go's panics still name functions.
+# internal/core/version.go already says 7.0.2 at this tag.
+ldflags = "-s"
+
+[build.go_toolchain]
+# The wasip3 Go fork to build with, overriding eryx-build's default pin
+# (GoToolchain::default) until the next vars.eryx_rev bump picks it up. Must
+# match scripts/bootstrap-go-wasip3.sh, which CI builds the toolchain with.
+# tsgo needs its notetsleepg fix: it calls signal.NotifyContext at startup.
+repo = "https://github.com/sd2k/go.git"
+ref = "wasip3-0.3.0-go1.27.4-branches-notetsleepg"
+commit = "d09b5e114a563faeda64feaeb6d1b0256ddc5641"
+
+[component]
+world = "command"
+
+[cwasm]
+enabled = false
+
+[output]
+dir = "scratch/tsgo-component"
