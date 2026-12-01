@@ -65,6 +65,10 @@ class GoModules(unittest.TestCase):
                 "golang.org/x/sync/errgroup": ("golang.org/x/sync", "v0.20.0"),
             })
 
+    def test_no_files_is_no_licences(self):
+        # identify_license fails when it's given no files, so it isn't run.
+        self.assertEqual(notices.classify(Path("/nonexistent/identify_license"), []), {})
+
 
 if __name__ == "__main__":
     unittest.main()
