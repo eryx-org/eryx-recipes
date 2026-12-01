@@ -52,6 +52,9 @@ jobs:
           - { cli: go-asm, lane: go }
     env:
       CLI: ${{ matrix.cli }}
+      # commands-toolchain installs what the builds use; without this, each
+      # `mise run` installs every tool in mise.toml, whose downloads flake.
+      MISE_AUTO_INSTALL: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
