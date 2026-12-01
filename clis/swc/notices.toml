@@ -1,0 +1,10 @@
+[[component]]
+name = "swc"
+version = "1.16.22 (0cf74ca1)"
+license = "Apache-2.0"
+url = "https://github.com/swc-project/swc/tree/0cf74ca167e745b03ee65e6645b215a6dc4c690e"
+files = [
+    "clis/swc/licenses/swc-LICENSE",
+]
+cli = "clis/swc/swc.toml"
+cli_commit = "0cf74ca167e745b03ee65e6645b215a6dc4c690e"
