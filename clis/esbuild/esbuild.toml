@@ -4,13 +4,10 @@
 # ERYX_GO_WASIP3_ROOT), like gh.
 #
 # The CLI's one-shot builds and transforms are what this is for; --watch,
-# --serve and --service aren't expected to work. Reading stdin doesn't work
-# yet either: the wasip3 Go fork has no reads from fd 0, so transform a file
-# (`esbuild x.ts`, to stdout) rather than piping it in.
+# --serve and --service aren't expected to work.
 #
-# clis/esbuild/patches/ fixes identifier names, which all read as the start
-# of their file under wasm32, and has directories outside the preopens read
-# as empty rather than as errors, so the resolver can walk down from /.
+# clis/esbuild/patches/ has directories outside the preopens read as empty
+# rather than as errors, so the resolver can walk down from /.
 
 name = "esbuild"
 description = "An extremely fast bundler for the web"
@@ -37,7 +34,7 @@ ldflags = "-s"
 # match scripts/bootstrap-go-wasip3.sh, which CI builds the toolchain with.
 repo = "https://github.com/sd2k/go.git"
 ref = "wasip3-0.3.0-go1.27.4-branches-notetsleepg"
-commit = "d09b5e114a563faeda64feaeb6d1b0256ddc5641"
+commit = "22be732cfcb66fd065080fba878f908fcd97bd97"
 
 [component]
 world = "command"

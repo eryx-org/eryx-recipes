@@ -25,7 +25,7 @@ lang = "go"
 # The fork at the commit the Go lane builds with: std_tool builds need both.
 repo = "https://github.com/sd2k/go.git"
 ref = "wasip3-0.3.0-go1.27.4-branches-notetsleepg"
-commit = "d09b5e114a563faeda64feaeb6d1b0256ddc5641"
+commit = "22be732cfcb66fd065080fba878f908fcd97bd97"
 dir = "scratch/go-src"
 
 [build]
@@ -41,7 +41,7 @@ wit = { path = "wit/process.wit", world = "eryx:process/child@0.1.0" }
 # match scripts/bootstrap-go-wasip3.sh, which CI builds the toolchain with.
 repo = "https://github.com/sd2k/go.git"
 ref = "wasip3-0.3.0-go1.27.4-branches-notetsleepg"
-commit = "d09b5e114a563faeda64feaeb6d1b0256ddc5641"
+commit = "22be732cfcb66fd065080fba878f908fcd97bd97"
 
 [cwasm]
 # Loaded as a plain component; the host compiles it on demand.

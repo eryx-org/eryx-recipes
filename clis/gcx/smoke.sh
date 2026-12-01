@@ -10,7 +10,12 @@ gcxw() {
         --env HOME=/home/gcx --env SSL_CERT_FILE=/etc/ca-certificates.crt \
         --env TERM=dumb "$@" 2>&1
 }
-expect "$(gcxw --env GCX_TELEMETRY=off "$OUT/component.wasm" --version)" "gcx version 1.9.1"
+out="$(gcxw --env GCX_TELEMETRY=off "$OUT/component.wasm" --version)"
+expect "$out" "gcx version 1.9.1"
+# The build date is the pinned commit's, not the Unix epoch.
+if grep -q 1970 <<< "$out"; then
+    echo "::error::$NAME: --version says it was built in 1970"; exit 1
+fi
 # An unauthenticated request to a public Grafana: config loading, DNS, TCP
 # and TLS all work, and no secret is needed.
 expect "$(gcxw --env GCX_TELEMETRY=off --env GRAFANA_SERVER=https://play.grafana.org \

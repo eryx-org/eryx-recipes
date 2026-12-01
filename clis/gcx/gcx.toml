@@ -29,8 +29,9 @@ dir = "scratch/gcx"
 package = "./cmd/gcx"
 # wasip3 stubs, build-constraint fixes and the trimming above.
 vendor_patch = "clis/gcx/patches/patch-gcx-vendor.sh"
-# main.commit is source.commit; main.date is fixed so builds don't vary by day.
-ldflags = "-s -X main.version={version} -X main.commit=9e71d793a8e9b53b7d0ec605a9f41fd5493cdcce -X main.date=1970-01-01T00:00:00Z"
+# main.commit is source.commit, and main.date its commit date (UTC), so the
+# build is reproducible. Update both with the pin.
+ldflags = "-s -X main.version={version} -X main.commit=9e71d793a8e9b53b7d0ec605a9f41fd5493cdcce -X main.date=2026-11-26T14:52:55Z"
 
 [build.go_toolchain]
 # The wasip3 Go fork to build with, overriding eryx-build's default pin
@@ -39,7 +40,7 @@ ldflags = "-s -X main.version={version} -X main.commit=9e71d793a8e9b53b7d0ec605a
 # gcx needs its notetsleepg fix: it calls signal.NotifyContext at startup.
 repo = "https://github.com/sd2k/go.git"
 ref = "wasip3-0.3.0-go1.27.4-branches-notetsleepg"
-commit = "d09b5e114a563faeda64feaeb6d1b0256ddc5641"
+commit = "22be732cfcb66fd065080fba878f908fcd97bd97"
 
 [component]
 world = "command"

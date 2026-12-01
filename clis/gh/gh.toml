@@ -28,9 +28,11 @@ package = "./cmd/gh"
 # speed up startup and leave out `codespace`, `attestation` and `release
 # verify[-asset]` (clis/gh/patches/gh-*.patch).
 vendor_patch = "clis/gh/patches/patch-gh-vendor.sh"
-# Report the pinned release instead of `DEV`. `-s` drops the wasm name
+# Report the pinned release instead of `DEV`, and its date, as gh's own
+# release builds do: build.Date is source.commit's commit date (UTC), so the
+# build is reproducible. Update it with the pin. `-s` drops the wasm name
 # section (2.2 MB); Go's own panics still name functions, from pclntab.
-ldflags = "-s -X github.com/cli/cli/v2/internal/build.Version={version}"
+ldflags = "-s -X github.com/cli/cli/v2/internal/build.Version={version} -X github.com/cli/cli/v2/internal/build.Date=2026-02-23"
 
 [build.go_toolchain]
 # The wasip3 Go fork to build with, overriding eryx-build's default pin
@@ -38,7 +40,7 @@ ldflags = "-s -X github.com/cli/cli/v2/internal/build.Version={version}"
 # match scripts/bootstrap-go-wasip3.sh, which CI builds the toolchain with.
 repo = "https://github.com/sd2k/go.git"
 ref = "wasip3-0.3.0-go1.27.4-branches-notetsleepg"
-commit = "d09b5e114a563faeda64feaeb6d1b0256ddc5641"
+commit = "22be732cfcb66fd065080fba878f908fcd97bd97"
 
 [component]
 # wasm-tools component world to embed.

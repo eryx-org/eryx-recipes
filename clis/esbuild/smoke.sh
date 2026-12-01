@@ -1,9 +1,4 @@
 # esbuild's smoke test, sourced by clis/smoke.sh (see there).
-#
-# Not tested: reading stdin (`esbuild --loader=ts < x.ts`). The wasip3 Go
-# fork doesn't implement reads from fd 0 yet (syscall.Read has no stdin
-# case), so esbuild says "Could not read from stdin: ... Bad file number".
-# Transforming a file to stdout, below, is the same transform.
 mkdir -p "$WORK/proj/src"
 cat > "$WORK/proj/src/greet.ts" << 'TS'
 export function greet(name: string): string {
@@ -47,6 +42,14 @@ expect "$out" "let x = 1 + 2;"
 if grep -q 'number\|type T' <<< "$out"; then
     echo "::error::$NAME: the types weren't stripped"; exit 1
 fi
+# The same transform from stdin, and a bundle with stdin as its entry point.
+out="$(ebw --loader=ts < "$WORK/proj/src/typed.ts" 2>&1)"
+expect "$out" "let x = 1 + 2;"
+# Its imports resolve against the working directory, /proj.
+out="$(printf 'import { greet } from "./src/greet";\nconsole.log(greet("kiwi"));\n' |
+    ebw --bundle --loader=ts 2>&1)"
+expect "$out" 'hello, ${name}'
+expect "$out" 'greet("kiwi")'
 # Minifying folds the constant.
 expect "$(ebw /proj/src/fold.js --minify 2>&1)" "console.log(3)"
 # A bundle from files to a file: resolves the import, strips the types and

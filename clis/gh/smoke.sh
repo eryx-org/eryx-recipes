@@ -11,7 +11,7 @@ ghw() {
         --env HOME=/home/gh --env SSL_CERT_FILE=/etc/ca-certificates.crt \
         --env GH_NO_UPDATE_NOTIFIER=1 --env TERM=dumb "$@" 2>&1
 }
-expect "$(ghw "$OUT/component.wasm" --version)" "gh version 2.87.3"
+expect "$(ghw "$OUT/component.wasm" --version)" "gh version 2.87.3 (2026-02-23)"
 # A placeholder token gets a real 401 from api.github.com: DNS, TCP and TLS
 # all work, and no secret is needed.
 expect "$(ghw --env GH_TOKEN=placeholder "$OUT/component.wasm" api /zen)" "HTTP 401"

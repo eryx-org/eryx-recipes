@@ -6,16 +6,13 @@ go-link.toml. Applied by clis/go/patches/patch-go.sh.
   can't start another), as go-compile, go-asm and go-link:
   cmd/go/internal/work/exec_wasip3.go, and the binding in
   internal/eryx/process.
-- internal/wasi: cabi_realloc allocates from an arena during that call. A Go
-  heap allocation while the host is in the middle of a long import can crash
-  the runtime when a GC cycle is under way.
 - cmd/internal/objabi: the tools' -V output names them compile, asm and link,
   without the go- prefix, as cmd/go expects.
 - cmd/go's file locks are no-ops (WASI has none), and it keeps no telemetry
   counters and starts no upload process.
 
 diff --git a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go
-index b16709ed..97d54d5b 100644
+index b16709ed51..97d54d5b5d 100644
 --- a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go
 +++ b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go
 @@ -2,7 +2,7 @@
@@ -29,7 +26,7 @@ index b16709ed..97d54d5b 100644
  
 diff --git a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_wasip3.go b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_wasip3.go
 new file mode 100644
-index 00000000..db911f26
+index 0000000000..db911f267f
 --- /dev/null
 +++ b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_wasip3.go
 @@ -0,0 +1,22 @@
@@ -56,7 +53,7 @@ index 00000000..db911f26
 +
 +func unlock(f File) error { return nil }
 diff --git a/src/cmd/go/internal/work/buildid.go b/src/cmd/go/internal/work/buildid.go
-index 584c1ac6..b88efe5d 100644
+index 584c1ac6f4..b88efe5d82 100644
 --- a/src/cmd/go/internal/work/buildid.go
 +++ b/src/cmd/go/internal/work/buildid.go
 @@ -161,7 +161,7 @@ func (b *Builder) toolID(name string) string {
@@ -70,7 +67,7 @@ index 584c1ac6..b88efe5d 100644
  			}
 diff --git a/src/cmd/go/internal/work/exec_other.go b/src/cmd/go/internal/work/exec_other.go
 new file mode 100644
-index 00000000..ebedcc5d
+index 0000000000..ebedcc5d39
 --- /dev/null
 +++ b/src/cmd/go/internal/work/exec_other.go
 @@ -0,0 +1,16 @@
@@ -92,10 +89,10 @@ index 00000000..ebedcc5d
 +func runCmd(cmd *exec.Cmd) error { return cmd.Run() }
 diff --git a/src/cmd/go/internal/work/exec_wasip3.go b/src/cmd/go/internal/work/exec_wasip3.go
 new file mode 100644
-index 00000000..fe3f9a8d
+index 0000000000..ec2fec27a9
 --- /dev/null
 +++ b/src/cmd/go/internal/work/exec_wasip3.go
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,85 @@
 +// Copyright 2026 The Go Authors. All rights reserved.
 +// Use of this source code is governed by a BSD-style
 +// license that can be found in the LICENSE file.
@@ -150,11 +147,7 @@ index 00000000..fe3f9a8d
 +	if err != nil {
 +		return err
 +	}
-+	// run caps a child's stdout and stderr at 16 MiB each; the host writes
-+	// them into the arena, as cabi_realloc can't use the Go heap mid-call.
-+	wasi.UseArena(2*16<<20 + 64)
 +	r := process.Run(name, cmd.Args[1:], pairs, dir, nil)
-+	wasi.EndArena()
 +	if r.IsErr() {
 +		e := int(r.Err())
 +		msg := fmt.Sprintf("error %d", e)
@@ -186,7 +179,7 @@ index 00000000..fe3f9a8d
 +	return err
 +}
 diff --git a/src/cmd/go/internal/work/shell.go b/src/cmd/go/internal/work/shell.go
-index ffb8f272..f41963a6 100644
+index ffb8f27271..f41963a6ff 100644
 --- a/src/cmd/go/internal/work/shell.go
 +++ b/src/cmd/go/internal/work/shell.go
 @@ -12,7 +12,6 @@ import (
@@ -216,7 +209,7 @@ index ffb8f272..f41963a6 100644
  		aj := a.json
  		aj.Cmd = append(aj.Cmd, joinUnambiguously(cmdline))
 diff --git a/src/cmd/internal/objabi/flag.go b/src/cmd/internal/objabi/flag.go
-index ae56e2b0..87564c31 100644
+index ae56e2b0b0..87564c3185 100644
 --- a/src/cmd/internal/objabi/flag.go
 +++ b/src/cmd/internal/objabi/flag.go
 @@ -13,6 +13,7 @@ import (
@@ -240,7 +233,7 @@ index ae56e2b0..87564c31 100644
  	p := ""
  
 diff --git a/src/cmd/internal/telemetry/counter/counter.go b/src/cmd/internal/telemetry/counter/counter.go
-index 5cef0b00..60fc3ca6 100644
+index 5cef0b0041..60fc3ca6a0 100644
 --- a/src/cmd/internal/telemetry/counter/counter.go
 +++ b/src/cmd/internal/telemetry/counter/counter.go
 @@ -9,6 +9,7 @@ package counter
@@ -264,7 +257,7 @@ index 5cef0b00..60fc3ca6 100644
  }
  
 diff --git a/src/cmd/internal/telemetry/telemetry.go b/src/cmd/internal/telemetry/telemetry.go
-index ca84fe39..f704c7c8 100644
+index ca84fe39b1..f704c7c863 100644
 --- a/src/cmd/internal/telemetry/telemetry.go
 +++ b/src/cmd/internal/telemetry/telemetry.go
 @@ -13,6 +13,7 @@ package telemetry
@@ -288,7 +281,7 @@ index ca84fe39..f704c7c8 100644
  		TelemetryDir: os.Getenv("TEST_TELEMETRY_DIR"),
 diff --git a/src/internal/eryx/process/run.go b/src/internal/eryx/process/run.go
 new file mode 100644
-index 00000000..e63887ed
+index 0000000000..e63887ed48
 --- /dev/null
 +++ b/src/internal/eryx/process/run.go
 @@ -0,0 +1,89 @@
@@ -380,93 +373,4 @@ index 00000000..e63887ed
 +	wasi.KeepAlive(cwd)
 +	wasi.KeepAlive(stdin)
 +	return result
-+}
-diff --git a/src/internal/wasi/cm.go b/src/internal/wasi/cm.go
-index fd8fdc2b..23e794c4 100644
---- a/src/internal/wasi/cm.go
-+++ b/src/internal/wasi/cm.go
-@@ -167,6 +167,13 @@ func cabiRealloc(oldPtr, oldSize, align, newSize int32) int32 {
- 	if CabiUseStatic {
- 		return staticRealloc(oldPtr, oldSize, newSize)
- 	}
-+	if arenaOn {
-+		if p := arenaRealloc(oldPtr, oldSize, newSize); p != 0 {
-+			return p
-+		}
-+		// The heap is what the arena is for avoiding.
-+		panic("cabi_realloc: the host returned more than the arena holds")
-+	}
- 
- 	totalSize := int(reallocHeaderSize) + int(newSize)
- 
-@@ -287,7 +294,7 @@ func FreeResult(ptr unsafe.Pointer) {
- // Called automatically by [CopyString] and by generated list wrappers
- // after data has been copied into Go-owned memory.
- func FreeRealloc(ptr int32) {
--	if ptr == 0 {
-+	if ptr == 0 || inArena(ptr) {
- 		return
- 	}
- 	headerPtr := uintptr(ptr) - reallocHeaderSize
-@@ -338,3 +345,61 @@ func IsReturned(status int32) bool {
- func Subtask(status int32) int32 {
- 	return status >> HandleShift
- }
-+
-+// --- Arena for long host calls ---
-+//
-+// cabi_realloc normally allocates on the Go heap. That's unsafe when the host
-+// calls it in the middle of a long import (eryx:process/run, which runs a
-+// whole child command): if a GC cycle is under way, the allocation may assist
-+// or switch goroutines, which the wasm port can't do with the host's frame
-+// on the stack. Callers of such imports bracket them with UseArena and
-+// EndArena, and cabi_realloc bump-allocates from a buffer allocated up front.
-+
-+var (
-+	arena    []byte
-+	arenaOff int
-+	arenaOn  bool
-+)
-+
-+// UseArena makes cabi_realloc allocate from an arena of at least size bytes
-+// until EndArena. The arena is allocated once and reused; what was allocated
-+// from it last time must have been copied out.
-+func UseArena(size int) {
-+	if len(arena) < size {
-+		arena = make([]byte, size)
-+	}
-+	arenaOff = 0
-+	arenaOn = true
-+}
-+
-+// EndArena makes cabi_realloc allocate on the Go heap again. Buffers from the
-+// arena stay valid until the next UseArena.
-+func EndArena() { arenaOn = false }
-+
-+func inArena(ptr int32) bool {
-+	if len(arena) == 0 {
-+		return false
-+	}
-+	base := uintptr(unsafe.Pointer(unsafe.SliceData(arena)))
-+	return uintptr(ptr) >= base && uintptr(ptr) < base+uintptr(len(arena))
-+}
-+
-+// arenaRealloc bump-allocates [header | data] from the arena, 8-byte
-+// aligned. It returns 0 if the arena is full: size it for the most the host
-+// can return.
-+func arenaRealloc(oldPtr, oldSize, newSize int32) int32 {
-+	total := (int(reallocHeaderSize) + int(newSize) + 7) &^ 7
-+	if arenaOff+total > len(arena) {
-+		return 0
-+	}
-+	buf := arena[arenaOff : arenaOff+total]
-+	arenaOff += total
-+	*(*int32)(unsafe.Pointer(&buf[0])) = int32(total)
-+	dataPtr := int32(uintptr(unsafe.Pointer(unsafe.SliceData(buf))) + reallocHeaderSize)
-+	if oldPtr != 0 && oldSize > 0 {
-+		old := unsafe.Slice((*byte)(unsafe.Pointer(uintptr(oldPtr))), oldSize)
-+		copy(buf[reallocHeaderSize:], old)
-+		FreeRealloc(oldPtr)
-+	}
-+	return dataPtr
 +}
