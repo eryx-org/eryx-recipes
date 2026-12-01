@@ -170,6 +170,11 @@ jobs:
         # coreutils is among them, built from eryx's recipe, fetched at
         # vars.coreutils_rev in mise.toml (so any change to its pin builds it).
         include: ${{ fromJSON(needs.changes.outputs.rust) }}
+    # mise-action's install_args install every tool this job uses. Without this, each
+    # `mise run` installs all of mise.toml's tools first, cosign included,
+    # whose install can fail (and which no build uses).
+    env:
+      MISE_AUTO_INSTALL: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -263,6 +268,11 @@ jobs:
         # git among them: build-cli finds GPL recipes in clis/gpl/
         # (eryx-org/eryx#837).
         include: ${{ fromJSON(needs.changes.outputs.c) }}
+    # mise-action's install_args install every tool this job uses. Without this, each
+    # `mise run` installs all of mise.toml's tools first, cosign included,
+    # whose install can fail (and which no build uses).
+    env:
+      MISE_AUTO_INSTALL: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -361,6 +371,11 @@ jobs:
         # go, go-compile, go-asm and go-link each build from their own
         # checkout of the fork (eryx-build's std_tool).
         include: ${{ fromJSON(needs.changes.outputs.go) }}
+    # mise-action's install_args install every tool this job uses. Without this, each
+    # `mise run` installs all of mise.toml's tools first, cosign included,
+    # whose install can fail (and which no build uses).
+    env:
+      MISE_AUTO_INSTALL: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
