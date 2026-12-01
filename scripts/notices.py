@@ -519,6 +519,21 @@ def std_tool_modules(checkout, package, env):
     return found
 
 
+def classify(classifier, files):
+    """Each of `files`' licences, by identify_license, as {path: {name}}.
+    No files (a command that links no modules, as esbuild on wasip3) is no
+    licences: identify_license fails when it's given none."""
+    if not files:
+        return {}
+    with tempfile.TemporaryDirectory() as tmp:
+        report = Path(tmp) / "licences.json"
+        run([str(classifier), "-headers", f"-json={report}", *(str(f) for f in files)])
+        return {
+            Path(r["Filepath"]): {c["Name"] for c in r.get("Classifications") or [] if c["Name"] != "Copyright"}
+            for r in json.loads(report.read_text())
+        }
+
+
 def go_section(name, path, sbom=None):
     """Append the notices of the Go modules command `name` links to `path`;
     false (after reporting why) if one's licence isn't accepted or isn't
@@ -572,13 +587,9 @@ def go_section(name, path, sbom=None):
         )
         for module, version in modules
     }
-    with tempfile.TemporaryDirectory() as tmp:
-        report = Path(tmp) / "licences.json"
-        run([str(classifier), "-headers", f"-json={report}", *(str(f) for fs in files.values() for f in fs)])
-        found = {
-            Path(r["Filepath"]): {c["Name"] for c in r.get("Classifications") or [] if c["Name"] != "Copyright"}
-            for r in json.loads(report.read_text())
-        }
+    found = classify(classifier, [f for fs in files.values() for f in fs])
+    if not modules:
+        return True
     accepted = set(tomllib.loads((ROOT / "about.toml").read_text())["accepted"])
     ok = True
     out = ["", f"# Go modules {name} is built from", "",
