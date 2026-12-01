@@ -1,0 +1,18 @@
+[[component]]
+name = "TypeScript (typescript-go, tsgo)"
+version = "7.0.2 (2bd066d8)"
+license = "Apache-2.0"
+url = "https://github.com/microsoft/typescript-go/tree/2bd066d87f5bafd315be9f40889d0a60b9e58e0b"
+# Its Go modules are listed from its vendor tree (scripts/notices.py,
+# go_section). NOTICE.txt is upstream's, which Apache-2.0 section 4(d) has
+# us ship: it covers the lib.*.d.ts files embedded in the binary
+# (DefinitelyTyped, Unicode, W3C/WHATWG DOM, WebGL) and the parcel watcher
+# code internal/fswatch is ported from, whose MIT licence is that
+# directory's LICENSE.
+files = [
+    "clis/tsgo/licenses/typescript-go-LICENSE",
+    "clis/tsgo/licenses/typescript-go-NOTICE.txt",
+    "clis/tsgo/licenses/typescript-go-fswatch-LICENSE",
+]
+cli = "clis/tsgo/tsgo.toml"
+cli_commit = "2bd066d87f5bafd315be9f40889d0a60b9e58e0b"
