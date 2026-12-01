@@ -1,0 +1,108 @@
+# Build manifest for tar (libarchive's bsdtar) as a WASI (wasip2) component,
+# via the C lane's CMake build system, with gzip (-z) through a wasm-built
+# zlib. Built by `mise run build-cli -- tar`.
+#
+# Only bsdtar is built (not bsdcpio, bsdcat or bsdunzip), against libarchive
+# statically. The other compression libraries, crypto, ACLs, xattrs and iconv
+# are off. libarchive runs external filter programs (--use-compress-program,
+# and bzip2/xz/zstd without their libraries) by fork or posix_spawn, which
+# wasi-libc has neither of, so those report an error instead.
+
+name = "tar"
+description = "tar (libarchive's bsdtar; C, CMake; gzip via zlib)"
+# SPDX expression for the upstream source, recorded in provenance.json.
+# libarchive is BSD-2-Clause; COPYING lists the files under other terms: the
+# compress filters (BSD-3-Clause), the date parser (public domain) and
+# BLAKE2s (CC0-1.0 OR OpenSSL OR Apache-2.0, taken under CC0-1.0). See
+# notices.toml.
+license = "BSD-2-Clause AND BSD-3-Clause AND CC0-1.0"
+lang = "c"
+
+[source]
+repo = "https://github.com/libarchive/libarchive.git"
+ref = "v3.8.11"
+commit = "03036ffa409a2aa1c5bbad35be2202641a040fda"
+dir = "scratch/libarchive"
+
+# --- gzip: zlib, built to a wasip2 static lib before libarchive ---
+[[deps]]
+name = "zlib"
+# sha256 of the release tarball (as clis/gpl/git/git.toml pins it).
+url = "https://github.com/madler/zlib/releases/download/v1.3.1/zlib-1.3.1.tar.gz"
+ref = "1.3.1"
+sha256 = "9a93b2b7dfdac77ceba5a558a580e74667dd6fede4585b91eefb60f03b72df23"
+license = "Zlib"
+dir = "scratch/tar-zlib"
+system = "cmake"
+cmake_flags = [
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DZLIB_BUILD_EXAMPLES=OFF",
+]
+
+[build]
+system = "cmake"
+# Built tool, relative to the CMake build dir → copied to component.wasm.
+artifact = "bin/bsdtar"
+# Let configure find wasi-libc's regex (for -s), and the WASI fixes below.
+vendor_patch = "clis/tar/patches/patch-libarchive.sh"
+cflags = [
+    "-O2",
+    "-D_WASI_EMULATED_SIGNAL",
+    "-D_WASI_EMULATED_GETPID",
+    "-D_WASI_EMULATED_PROCESS_CLOCKS",
+]
+link_flags = [
+    "-lwasi-emulated-signal",
+    "-lwasi-emulated-getpid",
+    "-lwasi-emulated-process-clocks",
+    "-Wl,-z,stack-size=8388608",
+]
+cmake_flags = [
+    "-DCMAKE_BUILD_TYPE=Release",
+    "-DBUILD_SHARED_LIBS=OFF",
+    "-DENABLE_TAR=ON",
+    "-DENABLE_TAR_SHARED=OFF",
+    "-DENABLE_CPIO=OFF",
+    "-DENABLE_CAT=OFF",
+    "-DENABLE_UNZIP=OFF",
+    "-DENABLE_TEST=OFF",
+    "-DENABLE_COVERAGE=OFF",
+    "-DENABLE_INSTALL=OFF",
+    "-DENABLE_WERROR=OFF",
+    # zlib is the [[deps]] build above: zlib 1.3.1's CMake names its static
+    # library libzlibstatic.a off UNIX, and writes zconf.h to its build dir.
+    "-DENABLE_ZLIB=ON",
+    "-DZLIB_INCLUDE_DIR={dep:zlib:src};{dep:zlib:build}",
+    "-DZLIB_LIBRARY={dep:zlib:build}/libzlibstatic.a",
+    "-DENABLE_MBEDTLS=OFF",
+    "-DENABLE_NETTLE=OFF",
+    "-DENABLE_OPENSSL=OFF",
+    "-DENABLE_LIBB2=OFF",
+    "-DENABLE_LZ4=OFF",
+    "-DENABLE_LZO=OFF",
+    "-DENABLE_LZMA=OFF",
+    "-DENABLE_ZSTD=OFF",
+    "-DENABLE_BZip2=OFF",
+    "-DENABLE_LIBXML2=OFF",
+    "-DENABLE_EXPAT=OFF",
+    "-DENABLE_WIN32_XMLLITE=OFF",
+    "-DENABLE_PCREPOSIX=OFF",
+    "-DENABLE_PCRE2POSIX=OFF",
+    "-DENABLE_LIBGCC=OFF",
+    "-DENABLE_CNG=OFF",
+    "-DENABLE_XATTR=OFF",
+    "-DENABLE_ACL=OFF",
+    "-DENABLE_ICONV=OFF",
+    # wasi-libc declares statvfs and fstatvfs, but they fail with ENOSYS,
+    # which fails every -c. Without them libarchive uses its generic
+    # filesystem code.
+    "-DHAVE_STATVFS=0",
+    "-DHAVE_FSTATVFS=0",
+]
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/tar-component"
