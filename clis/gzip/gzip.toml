@@ -18,7 +18,7 @@ lang = "c"
 [source]
 repo = "https://github.com/madler/pigz/archive/refs/tags/v2.8.tar.gz"
 ref = "v2.8"
-sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+sha256 = "2f7f6a6986996d21cb8658535fff95f1c7107ddce22b5324f4b41890e2904706"
 dir = "scratch/gzip"
 
 # --- zlib, built to a wasip2 static lib before pigz ---
@@ -55,11 +55,18 @@ cflags = [
     "-mllvm", "-wasm-enable-sjlj",
     "-mllvm", "-wasm-use-legacy-eh=false",
     "-D_WASI_EMULATED_SIGNAL",        # signal() via the emulation lib
-    "-I{dep:zlib:src}",
-    "-I{dep:zlib:build}",             # zconf.h
+    # WASI has no file ownership: skip copying it, as pigz does on MinGW.
+    "-Dchown(p,o,g)=0",
+    # eryx-build's exit status shim replaces wasi-libc's _Exit but not _exit,
+    # which shares its object file, so calling _exit links both _Exits.
+    "-D_exit(s)=_Exit(s)",
+    # zlib's dirs relative to pigz's (clang runs in scratch/gzip): the single
+    # system doesn't substitute {dep:...} placeholders, as cmake and make do.
+    "-I../gzip-zlib",
+    "-I../gzip-zlib/build",           # zconf.h
 ]
 link_flags = [
-    "-L{dep:zlib:build}",
+    "-L../gzip-zlib/build",
     # zlib's CMake only names its static library libz.a `if(UNIX)`, which the
     # wasi-sdk toolchain isn't.
     "-lzlibstatic",
