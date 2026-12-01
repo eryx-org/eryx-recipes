@@ -1,0 +1,10 @@
+[[component]]
+name = "esbuild"
+version = "0.28.2 (609683d8)"
+license = "MIT"
+url = "https://github.com/evanw/esbuild/tree/609683d892977362a0f99026cb74b96263d728a9"
+# Its Go modules (golang.org/x/sys) are listed from its vendor tree
+# (scripts/notices.py, go_section).
+files = ["clis/esbuild/licenses/esbuild-LICENSE.md"]
+cli = "clis/esbuild/esbuild.toml"
+cli_commit = "609683d892977362a0f99026cb74b96263d728a9"

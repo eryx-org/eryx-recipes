@@ -1,0 +1,17 @@
+--- a/internal/js_parser/js_parser.go
++++ b/internal/js_parser/js_parser.go
+@@ -1931,7 +1931,13 @@ func (p *parser) loadNameFromRef(ref ast.Ref) string {
+ 		if (ref.SourceIndex & 0x80000000) == 0 {
+ 			panic("Internal error: invalid symbol reference")
+ 		}
+-		return p.source.Contents[ref.InnerIndex : int32(ref.InnerIndex)-int32(ref.SourceIndex)]
++		// The same slice, with both bounds as ints. Built with the wasip3 Go
++		// fork for wasm32, the original's uint32 low bound (beside an int32
++		// high bound) came out as 0, so every identifier read as the first
++		// len(name) bytes of its file.
++		start := int(ref.InnerIndex)
++		length := int(-ref.SourceIndex)
++		return p.source.Contents[start : start+length]
+ 	}
+ }
+
