@@ -131,6 +131,10 @@ jobs:
   check:
     name: Check manifests
     runs-on: ubuntu-latest
+    # As the build lanes: only rust (below) and eryx-build, not every tool in
+    # mise.toml, whose downloads flake.
+    env:
+      MISE_AUTO_INSTALL: "false"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
