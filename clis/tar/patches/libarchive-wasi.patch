@@ -1,4 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1506586..120b83c 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -1303,6 +1303,15 @@ IF(POSIX_REGEX_LIB MATCHES "^(AUTO|LIBC|LIBREGEX)$")
@@ -17,3 +18,145 @@ diff --git a/CMakeLists.txt b/CMakeLists.txt
    IF(REGEX_INCLUDE_DIR)
      CHECK_FUNCTION_EXISTS_GLIBC(regcomp HAVE_REGCOMP_LIBC)
      #
+diff --git a/libarchive/archive_read_disk_entry_from_file.c b/libarchive/archive_read_disk_entry_from_file.c
+index 7bd0234..ed4cdeb 100644
+--- a/libarchive/archive_read_disk_entry_from_file.c
++++ b/libarchive/archive_read_disk_entry_from_file.c
+@@ -203,6 +203,13 @@ archive_read_disk_entry_from_file(struct archive *_a,
+ 		}
+ 		archive_entry_copy_stat(entry, st);
+ 	}
++#ifdef __wasi__
++	/* eryx (WASI): stat() gives no permission bits, which would archive
++	 * everything as mode 0000. Use the usual defaults. */
++	if ((archive_entry_perm(entry) & 07777) == 0)
++		archive_entry_set_perm(entry,
++		    archive_entry_filetype(entry) == AE_IFDIR ? 0755 : 0644);
++#endif
+ 
+ 	/* Lookup uname/gname */
+ 	name = archive_read_disk_uname(_a, archive_entry_uid(entry));
+diff --git a/libarchive/archive_read_disk_posix.c b/libarchive/archive_read_disk_posix.c
+index fe8d06a..c361d31 100644
+--- a/libarchive/archive_read_disk_posix.c
++++ b/libarchive/archive_read_disk_posix.c
+@@ -2031,7 +2031,13 @@ tree_dup(int fd)
+ 		can_dupfd_cloexec = 0;
+ 	}
+ #endif /* F_DUPFD_CLOEXEC */
++#ifdef __wasi__
++	/* eryx (WASI): no dup(). tree_dup() is only given directories, so
++	 * opening "." in one gives a new descriptor for it. */
++	new_fd = openat(fd, ".", O_RDONLY | O_DIRECTORY);
++#else
+ 	new_fd = dup(fd);
++#endif
+ 	__archive_ensure_cloexec_flag(new_fd);
+ 	return (new_fd);
+ }
+@@ -2163,6 +2169,17 @@ tree_reopen(struct tree *t, const char *path, int restore_time)
+ 	return (t);
+ }
+ 
++/*
++ * eryx (WASI): openat(fd, "..") can't leave the directory fd names, so keep
++ * every parent's fd open while in a child, as is done for symlinked
++ * directories, rather than reopen it on the way back up.
++ */
++#ifdef __wasi__
++#define	keeps_parent_fd(te)	1
++#else
++#define	keeps_parent_fd(te)	((te)->flags & isDirLink)
++#endif
++
+ static int
+ tree_descent(struct tree *t)
+ {
+@@ -2181,7 +2198,7 @@ tree_descent(struct tree *t)
+ 	} else {
+ 		t->depth++;
+ 		/* If it is a link, set up fd for the ascent. */
+-		if (t->stack->flags & isDirLink) {
++		if (keeps_parent_fd(t->stack)) {
+ 			t->stack->symlink_parent_fd = t->working_dir_fd;
+ 			t->openCount++;
+ 			if (t->openCount > t->maxOpenCount)
+@@ -2206,7 +2223,7 @@ tree_ascend(struct tree *t)
+ 
+ 	te = t->stack;
+ 	prev_dir_fd = t->working_dir_fd;
+-	if (te->flags & isDirLink)
++	if (keeps_parent_fd(te))
+ 		new_fd = te->symlink_parent_fd;
+ 	else {
+ 		new_fd = open_on_current_dir(t, "..", O_RDONLY | O_CLOEXEC);
+@@ -2222,7 +2239,7 @@ tree_ascend(struct tree *t)
+ 		/* Current directory has been changed, we should
+ 		 * close an fd of previous working directory. */
+ 		close_and_restore_time(prev_dir_fd, t, &te->restore_time);
+-		if (te->flags & isDirLink) {
++		if (keeps_parent_fd(te)) {
+ 			t->openCount--;
+ 			te->symlink_parent_fd = -1;
+ 		}
+@@ -2613,7 +2630,8 @@ tree_close(struct tree *t)
+ 	}
+ 	/* Release anything remaining in the stack. */
+ 	while (t->stack != NULL) {
+-		if (t->stack->flags & isDirLink)
++		if (keeps_parent_fd(t->stack) &&
++		    t->stack->symlink_parent_fd >= 0)
+ 			close(t->stack->symlink_parent_fd);
+ 		tree_pop(t);
+ 	}
+diff --git a/libarchive/archive_umask.c b/libarchive/archive_umask.c
+index 23b8aed..717b3c2 100644
+--- a/libarchive/archive_umask.c
++++ b/libarchive/archive_umask.c
+@@ -96,6 +96,11 @@ __archive_get_umask(void)
+ 		return (smask);
+ #endif
+ 
++#ifdef __wasi__
++	/* eryx (WASI): no umask(); use the usual default. */
++	mask = 022;
++#else
+ 	umask(mask = umask(0));
++#endif
+ 	return (mask);
+ }
+diff --git a/libarchive_fe/lafe_setmode.c b/libarchive_fe/lafe_setmode.c
+index 3a14bf9..511b7a8 100644
+--- a/libarchive_fe/lafe_setmode.c
++++ b/libarchive_fe/lafe_setmode.c
+@@ -193,7 +193,12 @@ lafe_setmode(const char *p)
+ 	 * Get a copy of the mask for the permissions that are mask relative.
+ 	 * Flip the bits, we want what's not set.
+ 	 */
++#ifdef __wasi__
++	/* eryx (WASI): no umask(); use the usual default. */
++	mask = 022;
++#else
+ 	umask(mask = umask(0));
++#endif
+ 	mask = ~mask;
+ 
+ 	setlen = SET_LEN + 2;
+diff --git a/tar/bsdtar.c b/tar/bsdtar.c
+index e91efa4..a3c72fb 100644
+--- a/tar/bsdtar.c
++++ b/tar/bsdtar.c
+@@ -205,7 +205,13 @@ main(int argc, char **argv)
+ 	possible_help_request = 0;
+ 
+ 	/* Look up uid of current user for future reference */
++#ifdef __wasi__
++	/* eryx (WASI): no users. Run as a non-root one, so bsdtar doesn't try
++	 * to restore owners. */
++	bsdtar->user_uid = 1000;
++#else
+ 	bsdtar->user_uid = geteuid();
++#endif
+ 
+ 	/* Default: open tape drive. */
+ 	bsdtar->filename = getenv("TAPE");

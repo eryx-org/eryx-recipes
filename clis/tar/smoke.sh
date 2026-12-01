@@ -18,6 +18,9 @@ cmp "$WORK/data/sub/deep.txt" "$WORK/x/data/sub/deep.txt"
 expect "$(tar -tf "$WORK/out.tar")" "data/sub/deep.txt"
 expect "$(tarw -xOf /w/out.tar data/fruit.txt)" "cherry"
 expect "$(tarw -tvf /w/out.tar data/fruit.txt)" "data/fruit.txt"
+# WASI gives no permission bits; they default to 0644 and 0755, not 0000.
+expect "$(tarw -tvf /w/out.tar data/fruit.txt)" "-rw-r--r--"
+expect "$(tarw -tvf /w/out.tar data/sub/)" "drwxr-xr-x"
 
 # gzip through the linked zlib: -z, and reading it without -z.
 tarw -C /w -czf /w/out.tgz data

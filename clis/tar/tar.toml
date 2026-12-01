@@ -93,6 +93,11 @@ cmake_flags = [
     "-DENABLE_XATTR=OFF",
     "-DENABLE_ACL=OFF",
     "-DENABLE_ICONV=OFF",
+    # wasi-libc declares statvfs and fstatvfs, but they fail with ENOSYS,
+    # which fails every -c. Without them libarchive uses its generic
+    # filesystem code.
+    "-DHAVE_STATVFS=0",
+    "-DHAVE_FSTATVFS=0",
 ]
 
 [cwasm]
