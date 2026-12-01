@@ -1,0 +1,46 @@
+# Build manifest for swc (`swc`) as a WASI (wasip2) component, via the Rust
+# lane. Built by `mise run build-cli -- swc`.
+#
+# swc is a TypeScript/JavaScript compiler: `swc compile` strips types,
+# compiles JSX and downlevels, `swc minify` minifies, both reading .swcrc.
+# The binary is `swc`, from the release swc tags with the @swc/core version
+# it ships with. Two workspace crates have a `swc` bin, bindings/swc_cli (the
+# one upstream releases, a two-line main calling swc_cli_impl::run) and
+# crates/swc_cli_impl (for its tests); the lane builds bindings/swc_cli's.
+#
+# Wasm plugins are the `plugin` feature (wasmer and swc's plugin host), off
+# by default and left off here, so no Wasm runtime is built in.
+#
+# The patch drops swc's nightly-only -Zshare-generics rustflag, and on WASI
+# backs par-core with rayon, which falls back to the current thread, instead
+# of chili, whose pool needs threads (see patches/patch-swc-wasip2.sh).
+# `swc minify`, `swc lint` and `swc bundle` are unimplemented!() upstream, so
+# they panic; minify through `compile` with `"minify": true` instead.
+# `--watch` compiles once and then waits forever (notify's PollWatcher needs
+# a thread), and `plugin new` can't run its `git init` (WASI has no
+# processes).
+
+name = "swc"
+description = "swc — TypeScript/JavaScript compiler and minifier (Rust, wasip2)"
+# SPDX expression for the upstream source, recorded in provenance.json.
+license = "Apache-2.0"
+lang = "rust"
+
+[source]
+repo = "https://github.com/swc-project/swc.git"
+ref = "v1.16.22"
+commit = "0cf74ca167e745b03ee65e6645b215a6dc4c690e"
+# Local working copy the driver builds from; fetched on first build.
+dir = "scratch/swc"
+
+[build]
+# cargo binary to build (swc_cli_impl's) → artifact is swc.wasm.
+bin = "swc"
+vendor_patch = "clis/swc/patches/patch-swc-wasip2.sh"
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/swc-component"

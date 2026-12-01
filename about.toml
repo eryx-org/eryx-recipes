@@ -15,6 +15,9 @@ accepted = [
     "ISC",
     "Zlib",
     "Unicode-3.0",
+    # Unicode-3.0's predecessor, which unicode-id-start (swc) still names
+    # (Ben, 2026-12-01). Permissive; the notices carry its text.
+    "Unicode-DFS-2016",
     "CDLA-Permissive-2.0",
     "bzip2-1.0.6",
     "BSL-1.0",
