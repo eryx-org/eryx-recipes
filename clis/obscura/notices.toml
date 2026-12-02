@@ -1,0 +1,76 @@
+[[component]]
+name = "obscura"
+version = "0.2.8 (2a79d28c)"
+license = "Apache-2.0"
+url = "https://github.com/h4ckf0r0day/obscura/tree/2a79d28c6cca58949a96f54c859be32d075ee3e2"
+files = ["clis/obscura/licenses/obscura-LICENSE"]
+cli = "clis/obscura/obscura.toml"
+cli_commit = "2a79d28c6cca58949a96f54c859be32d075ee3e2"
+
+[[component]]
+name = "SpiderMonkey"
+version = "Firefox 147 (bytecodealliance/firefox bb93a54a)"
+license = "MPL-2.0"
+url = "https://github.com/bytecodealliance/firefox/tree/bb93a54a5cfce0401bade5dd3fa2b6e27e9bc63b/js/src"
+# The JavaScript engine, statically linked, unmodified: StarlingMonkey's
+# prebuilt libspidermonkey.a for WASI (its release libspidermonkey_bb93a54a...,
+# pinned by checksum in patches/patch-obscura-wasip2.sh), built from that
+# commit of the Bytecode Alliance's Firefox fork. The library also carries the
+# third-party code SpiderMonkey bundles (zlib, fdlibm, double-conversion, lz4,
+# xxHash, {fmt}, ICU4X data), which that tree's toolkit/content/license.html
+# lists; only the MPL's own text is copied here.
+files = ["clis/obscura/licenses/spidermonkey-LICENSE"]
+
+[[component]]
+name = "LLVM libc++ and libc++abi (WASI SDK)"
+version = "wasi-sdk-33 (llvm-project 4434dabb)"
+license = "Apache-2.0 WITH LLVM-exception"
+url = "https://github.com/llvm/llvm-project/tree/4434dabb69916856b824f68a64b029c67175e532/libcxx"
+# The C++ runtime SpiderMonkey and the deno_core stand-in's shim link.
+files = [
+    "clis/obscura/licenses/llvm-libcxx-LICENSE.TXT",
+    "clis/obscura/licenses/llvm-libcxxabi-LICENSE.TXT",
+]
+wasi_sdk = "wasi-sdk-33"
+
+[[component]]
+name = "wasi-libc emulation libraries (WASI SDK)"
+version = "wasi-sdk-33 (161b3195)"
+license = "Apache-2.0 WITH LLVM-exception AND Apache-2.0 AND MIT"
+url = "https://github.com/WebAssembly/wasi-libc/tree/161b3195fc2558d2b1ba3eb9ffae3b2b47407623"
+# libwasi-emulated-signal, -process-clocks and -getpid, which SpiderMonkey
+# needs. The libc itself is the Rust toolchain's, as for every Rust command.
+files = [
+    "third_party/licenses/wasi-libc-LICENSE",
+    "third_party/licenses/wasi-libc-LICENSE-APACHE-LLVM",
+    "third_party/licenses/wasi-libc-LICENSE-APACHE",
+    "third_party/licenses/wasi-libc-LICENSE-MIT",
+]
+wasi_sdk = "wasi-sdk-33"
+
+[[component]]
+name = "Liberation Fonts"
+version = "2.1.5"
+license = "OFL-1.1"
+url = "https://github.com/liberationfonts/liberation-fonts/files/7261482/liberation-fonts-ttf-2.1.5.tar.gz"
+# Embedded for screenshots' text. obscura ships Liberation 1.07.4 (GPL-2.0
+# with a font exception); the patch script replaces it with this release.
+files = ["clis/obscura/licenses/liberation-fonts-LICENSE"]
+
+[[component]]
+name = "DejaVu Fonts"
+version = "2.37"
+license = "Bitstream-Vera"
+url = "https://github.com/dejavu-fonts/dejavu-fonts/tree/version_2_37"
+# Embedded for screenshots' text, as obscura ships it. DejaVu's own changes
+# are in the public domain; the Bitstream Vera and Arev terms are in the file.
+files = ["clis/obscura/licenses/dejavu-fonts-LICENSE"]
+
+[[component]]
+name = "Noto Color Emoji"
+version = "2.051 (8998f5dd)"
+license = "OFL-1.1"
+url = "https://github.com/googlefonts/noto-emoji/tree/8998f5dd683424a73e2314a8c1f1e359c19e8742"
+# Embedded for screenshots' emoji, as obscura ships it
+# (crates/obscura-render/assets/FONT-PROVENANCE.md).
+files = ["clis/obscura/licenses/noto-color-emoji-LICENSE"]

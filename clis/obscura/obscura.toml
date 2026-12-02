@@ -1,0 +1,57 @@
+# Build manifest for obscura (`obscura`) as a WASI (wasip2) component, via
+# the Rust lane. Built by `mise run build-cli -- obscura`.
+#
+# obscura is a headless browser: `obscura fetch URL` loads a page, runs its
+# JavaScript, and prints its text, HTML, Markdown or links (`--dump`), or
+# renders it to a PNG (`--screenshot`).
+#
+# Upstream runs page JavaScript on V8, which has no WebAssembly port. This
+# build runs it on SpiderMonkey's interpreter instead, through a stand-in for
+# deno_core (shims/deno_core, and patches/patch-obscura-wasip2.sh for the
+# rest). What that costs:
+#   - Scripts are interpreted, so script-heavy pages are several times slower
+#     than on V8 without its JIT.
+#   - The engine is built without ICU: no `Intl`, no `String.prototype.
+#     normalize`, and no \p{...} in regular expressions, which is a syntax
+#     error in the script using it. Pages that need those don't load fully.
+#   - No `WebAssembly` for pages, and no SharedArrayBuffer.
+#   - Nothing can interrupt a running script from inside the guest: obscura's
+#     timeouts cover network waits, and the host bounds the run.
+# And what WASI lacks: `scrape` and `serve --workers` run child processes, so
+# they fail, and `serve` needs a thread per connection, so it can't accept
+# one. `fetch` (one URL, or `--file`) is what works.
+#
+# The `render` feature is on, for `--screenshot`. `stealth` (TLS
+# impersonation, BoringSSL) and `native-webgl` (dlopen) are left off.
+
+name = "obscura"
+description = "obscura — headless browser for scraping and screenshots (Rust and SpiderMonkey, wasip2)"
+# SPDX expression for the upstream source, recorded in provenance.json.
+license = "Apache-2.0"
+lang = "rust"
+
+[source]
+repo = "https://github.com/h4ckf0r0day/obscura.git"
+ref = "v0.2.8"
+commit = "2a79d28c6cca58949a96f54c859be32d075ee3e2"
+# Local working copy the driver builds from; fetched on first build.
+dir = "scratch/obscura"
+
+[build]
+# cargo binary to build (obscura-cli's) → artifact is obscura.wasm.
+bin = "obscura"
+vendor_patch = "clis/obscura/patches/patch-obscura-wasip2.sh"
+cargo_flags = ["--features", "render"]
+
+[build.env]
+# tokio only builds its sockets for WASI as an unstable feature. The stack is
+# the engine's recursion budget: the CLI's 512 MiB thread stack on other
+# platforms.
+RUSTFLAGS = "--cfg tokio_unstable -C link-arg=-zstack-size=8388608"
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/obscura-component"

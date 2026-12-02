@@ -1,0 +1,4 @@
+version = "0.2.8-r.1"
+# The deno_core stand-in compiles its C++ with the WASI SDK's clang++ and
+# links its libc++.
+pins = ["vars.wasi_sdk_version"]
