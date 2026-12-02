@@ -15,7 +15,5 @@ apply() {
         echo "$1: applied"
     fi
 }
-# Every identifier read as the start of its file under wasm32: see the patch.
-apply esbuild-load-name-int.patch
 # Directories outside the preopens count as missing, not as errors.
 apply esbuild-wasi-outside-preopens.patch
