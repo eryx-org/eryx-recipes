@@ -41,7 +41,7 @@ ldflags = "-s"
 # tsgo needs its notetsleepg fix: it calls signal.NotifyContext at startup.
 repo = "https://github.com/sd2k/go.git"
 ref = "wasip3-0.3.0-go1.27.4-branches-notetsleepg"
-commit = "22be732cfcb66fd065080fba878f908fcd97bd97"
+commit = "3c69fd76b6b566ce7eb50d3ecd4f525a65da1810"
 
 [component]
 world = "command"
