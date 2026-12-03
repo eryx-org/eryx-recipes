@@ -1,0 +1,200 @@
+diff --git a/crates/obscura-render/src/style.rs b/crates/obscura-render/src/style.rs
+index 75e91b8..036cfe4 100644
+--- a/crates/obscura-render/src/style.rs
++++ b/crates/obscura-render/src/style.rs
+@@ -5074,6 +5074,184 @@ fn parse_grid_placement(value: &str) -> taffy::GridPlacement {
+     taffy::GridPlacement::Auto
+ }
+ 
++/// The value of one channel of a relative colour: a number, a percentage, a
++/// channel keyword, `none`, or a `calc()` over those. `channels` gives each
++/// keyword's value in the origin colour.
++fn relative_channel(token: &str, channels: &[(&str, f32)]) -> Option<f32> {
++    /// A recursive-descent evaluator for `+ - * /` and parentheses.
++    struct Expression<'a> {
++        text: &'a [u8],
++        at: usize,
++        channels: &'a [(&'a str, f32)],
++    }
++    impl Expression<'_> {
++        fn skip_space(&mut self) {
++            while self.text.get(self.at).is_some_and(u8::is_ascii_whitespace) {
++                self.at += 1;
++            }
++        }
++        fn sum(&mut self) -> Option<f32> {
++            let mut value = self.product()?;
++            loop {
++                self.skip_space();
++                match self.text.get(self.at) {
++                    Some(b'+') => {
++                        self.at += 1;
++                        value += self.product()?;
++                    }
++                    Some(b'-') => {
++                        self.at += 1;
++                        value -= self.product()?;
++                    }
++                    _ => return Some(value),
++                }
++            }
++        }
++        fn product(&mut self) -> Option<f32> {
++            let mut value = self.atom()?;
++            loop {
++                self.skip_space();
++                match self.text.get(self.at) {
++                    Some(b'*') => {
++                        self.at += 1;
++                        value *= self.atom()?;
++                    }
++                    Some(b'/') => {
++                        self.at += 1;
++                        value /= self.atom()?;
++                    }
++                    _ => return Some(value),
++                }
++            }
++        }
++        fn atom(&mut self) -> Option<f32> {
++            self.skip_space();
++            let start = self.at;
++            if self.text.get(self.at) == Some(&b'(') {
++                self.at += 1;
++                let value = self.sum()?;
++                self.skip_space();
++                (self.text.get(self.at) == Some(&b')')).then(|| self.at += 1)?;
++                return Some(value);
++            }
++            if self.text.get(self.at).is_some_and(|c| c.is_ascii_alphabetic()) {
++                while self.text.get(self.at).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'-') {
++                    self.at += 1;
++                }
++                let name = std::str::from_utf8(&self.text[start..self.at]).ok()?;
++                if name == "calc" {
++                    return self.atom();
++                }
++                if name == "none" {
++                    return Some(0.0);
++                }
++                return self.channels.iter().find(|(key, _)| *key == name).map(|(_, value)| *value);
++            }
++            if matches!(self.text.get(self.at), Some(b'-' | b'+')) {
++                self.at += 1;
++            }
++            while self.text.get(self.at).is_some_and(|c| c.is_ascii_digit() || *c == b'.') {
++                self.at += 1;
++            }
++            let value = std::str::from_utf8(&self.text[start..self.at]).ok()?.parse::<f32>().ok()?;
++            // A unit (`%`, `deg`) names the channel's own scale, which is
++            // the scale the keywords already use.
++            while self.text.get(self.at).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'%') {
++                self.at += 1;
++            }
++            Some(value)
++        }
++    }
++    let mut expression = Expression { text: token.trim().as_bytes(), at: 0, channels };
++    let value = expression.sum()?;
++    expression.skip_space();
++    (expression.at == expression.text.len() && value.is_finite()).then_some(value)
++}
++
++/// A relative colour, `rgb(from <color> r g b / alpha)` or the `hsl()` form:
++/// the outer `None` when `lower` isn't one, the inner when it is malformed.
++fn parse_relative_color(lower: &str, dark_scheme: bool) -> Option<Option<[u8; 4]>> {
++    let (is_hsl, inner) = if let Some(rest) = lower.strip_prefix("hsl(").or_else(|| lower.strip_prefix("hsla(")) {
++        (true, rest)
++    } else {
++        (false, lower.strip_prefix("rgb(").or_else(|| lower.strip_prefix("rgba("))?)
++    };
++    let inner = inner.strip_suffix(')')?.trim_start().strip_prefix("from ")?;
++    Some((|| {
++        // Split at spaces that are outside parentheses.
++        let mut tokens: Vec<&str> = Vec::new();
++        let (mut depth, mut start) = (0usize, None);
++        for (index, c) in inner.char_indices() {
++            match c {
++                '(' => depth += 1,
++                ')' => depth = depth.saturating_sub(1),
++                _ => {}
++            }
++            if c.is_ascii_whitespace() && depth == 0 {
++                if let Some(from) = start.take() {
++                    tokens.push(&inner[from..index]);
++                }
++            } else if start.is_none() {
++                start = Some(index);
++            }
++        }
++        if let Some(from) = start {
++            tokens.push(&inner[from..]);
++        }
++        let [origin, first, second, third, rest @ ..] = tokens.as_slice() else { return None };
++        let alpha_token = match rest {
++            [] => None,
++            ["/", alpha] => Some(*alpha),
++            _ => return None,
++        };
++        let [r, g, b, a] = parse_color_for_scheme(origin, dark_scheme)?;
++        let alpha = a as f32 / 255.0;
++        let rgb = [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0];
++        let (max, min) = (rgb[0].max(rgb[1]).max(rgb[2]), rgb[0].min(rgb[1]).min(rgb[2]));
++        let lightness = (max + min) / 2.0;
++        let chroma = max - min;
++        let saturation = if chroma == 0.0 { 0.0 } else { chroma / (1.0 - (2.0 * lightness - 1.0).abs()) };
++        let hue = if chroma == 0.0 {
++            0.0
++        } else if max == rgb[0] {
++            60.0 * ((rgb[1] - rgb[2]) / chroma).rem_euclid(6.0)
++        } else if max == rgb[1] {
++            60.0 * ((rgb[2] - rgb[0]) / chroma + 2.0)
++        } else {
++            60.0 * ((rgb[0] - rgb[1]) / chroma + 4.0)
++        };
++        let channels: [(&str, f32); 7] = [
++            ("r", r as f32),
++            ("g", g as f32),
++            ("b", b as f32),
++            ("h", hue),
++            ("s", saturation * 100.0),
++            ("l", lightness * 100.0),
++            ("alpha", alpha),
++        ];
++        // Each form may only name its own channels.
++        let allowed: &[(&str, f32)] = if is_hsl { &channels[3..] } else { &channels[..3] };
++        let allowed: Vec<(&str, f32)> = allowed.iter().copied().chain([("alpha", alpha)]).collect();
++        let x = relative_channel(first, &allowed)?;
++        let y = relative_channel(second, &allowed)?;
++        let z = relative_channel(third, &allowed)?;
++        let alpha = match alpha_token {
++            Some(token) => {
++                let value = relative_channel(token, &allowed)?;
++                if token.trim_end().ends_with('%') { value / 100.0 } else { value }
++            }
++            None => alpha,
++        };
++        let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
++        Some(if is_hsl {
++            hsl_to_rgba(x, (y / 100.0).clamp(0.0, 1.0), (z / 100.0).clamp(0.0, 1.0), a)
++        } else {
++            let byte = |value: f32| value.round().clamp(0.0, 255.0) as u8;
++            [byte(x), byte(y), byte(z), a]
++        })
++    })())
++}
++
+ /// Parse a CSS color to RGBA. Handles #rgb, #rgba, #rrggbb, #rrggbbaa hex,
+ /// rgb()/rgba(), `var(--x, fallback)` (uses the fallback), and a set of named
+ /// colors. Returns None for anything else (transparent).
+@@ -5116,6 +5294,10 @@ fn parse_color_for_scheme(value: &str, dark_scheme: bool) -> Option<[u8; 4]> {
+         }
+         return None;
+     }
++    // CSS Color 5 relative colours: `hsl(from <color> h s calc(l - 15))`.
++    if let Some(color) = parse_relative_color(&lower_full, dark_scheme) {
++        return color;
++    }
+     // rgb()/rgba() functional notation.
+     if let Some(rest) = lower_full
+         .strip_prefix("rgb(")

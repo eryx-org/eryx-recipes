@@ -1,0 +1,55 @@
+diff --git a/crates/obscura-js/js/bootstrap.js b/crates/obscura-js/js/bootstrap.js
+index 41ad1f8..c28ba5a 100644
+--- a/crates/obscura-js/js/bootstrap.js
++++ b/crates/obscura-js/js/bootstrap.js
+@@ -227,6 +227,16 @@ const _functionToString = {
+   },
+ }.toString;
+ Function.prototype.toString = _functionToString;
++// An error as V8 describes it: "Name: message", then the stack. V8's own
++// `stack` starts with that line; SpiderMonkey's is the frames alone, which
++// would log an error without saying what it was.
++function _errorDescription(error) {
++  const stack = error.stack;
++  if (typeof stack !== 'string' || stack === '') return error.message || String(error);
++  let head = '';
++  try { head = String(error.name || 'Error') + (error.message ? ': ' + error.message : ''); } catch (_) {}
++  return head === '' || stack.startsWith(head) ? stack : head + '\n' + stack;
++}
+ function _markNative(fn) { if (typeof fn === 'function') _nativeFnAdd(fn); return fn; }
+ // Mark a function with an exact native-code toString (used for accessors).
+ function _markNativeAs(fn, str) { if (typeof fn === 'function') _nativeStrSet(fn, str); return fn; }
+@@ -901,7 +911,7 @@ const _consoleRemoteObject = (value) => {
+   if (value instanceof Error) {
+     const _pst = Error.prepareStackTrace;
+     if (_pst !== undefined) Error.prepareStackTrace = undefined;
+-    const description = value.stack || value.message || String(value);
++    const description = _errorDescription(value);
+     if (_pst !== undefined) Error.prepareStackTrace = _pst;
+     return {
+       type: "object", subtype: "error",
+@@ -931,7 +941,7 @@ const _consoleFn = (level, args) => {
+       if (a instanceof Error) {
+         const _pst = Error.prepareStackTrace;
+         if (_pst !== undefined) Error.prepareStackTrace = undefined;
+-        const _s = a.stack || a.message || String(a);
++        const _s = _errorDescription(a);
+         if (_pst !== undefined) Error.prepareStackTrace = _pst;
+         return _s;
+       }
+@@ -9046,7 +9056,14 @@ globalThis.fetch = (input, init = {}) => _fetch(input, init);
+ 
+ if (typeof Headers === "undefined") {
+   globalThis.Headers = class Headers {
+-    constructor(init={}) { this._h={}; if(init) { if(init instanceof Headers) { init.forEach((v,k)=>{this._h[k]=v;}); } else if(typeof init==="object") { for(const[k,v]of Object.entries(init)) this._h[k.toLowerCase()]=String(v); } } }
++    constructor(init={}) { this._h={}; if(init) { if(init instanceof Headers) { init.forEach((v,k)=>{this._h[k]=v;}); } else if(typeof init==="object") {
++      // A sequence of [name, value] pairs (an array, a Map), or a record.
++      // Read as a record, an array of pairs became one header named "0".
++      const pairs = typeof init[Symbol.iterator]==="function"
++        ? Array.from(init, (pair) => { const entry = Array.from(pair); if (entry.length !== 2) throw new TypeError("Failed to construct 'Headers': Invalid value"); return entry; })
++        : Object.entries(init);
++      for(const[k,v]of pairs) { const name=String(k).toLowerCase(); this._h[name] = name in this._h ? this._h[name]+", "+String(v) : String(v); }
++    } } }
+     get(n) { return this._h[n.toLowerCase()]??null; }
+     set(n,v) { n=String(n).toLowerCase(); v=String(v); if(!_requestHeaderGuards.has(this)||!_isForbiddenRequestHeader(n,v)) this._h[n]=v; }
+     has(n) { return n.toLowerCase() in this._h; } delete(n) { delete this._h[n.toLowerCase()]; }

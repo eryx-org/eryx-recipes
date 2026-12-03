@@ -33,6 +33,21 @@ expect "$("${page[@]}" --dump html)" '<p id="p">1-2-3 from script</p>'
 # The engine has ICU: Intl, normalize and Unicode property escapes.
 expect "$("${page[@]}" --eval 'new Intl.NumberFormat("de-DE").format(1234.5) + "/" + "e\u0301".normalize("NFC").length + "/" + /^\p{L}+$/u.test("été")')" "1.234,5/1/true"
 
+# The 2D canvas draws: a clipped, translated Path2D fills where it should and
+# nowhere else, and text has a width that grows with it.
+expect "$("${page[@]}" --eval '(() => {
+  const c = document.createElement("canvas"); c.width = 40; c.height = 40;
+  const x = c.getContext("2d");
+  x.beginPath(); x.rect(0, 0, 20, 40); x.clip();
+  x.translate(10, 10); x.fillStyle = "#ff0000";
+  const p = new Path2D(); p.rect(0, 0, 20, 20); x.fill(p);
+  const at = (px, py) => Array.from(x.getImageData(px, py, 1, 1).data).join(",");
+  return [at(15, 15), at(25, 15), at(5, 5), x.measureText("wide text").width > x.measureText("w").width].join(" ");
+})()')" "255,0,0,255 0,0,0,0 0,0,0,0 true"
+
+# Headers takes a list of pairs.
+expect "$("${page[@]}" --eval 'new Headers([["X-A", "1"], ["x-b", "2"]]).get("x-a") + new Headers([["X-A", "1"], ["x-b", "2"]]).get("X-B")')" "12"
+
 # The response as it came, to stdout.
 expect "$("${page[@]}" --dump original)" '<p id="p">from markup</p>'
 

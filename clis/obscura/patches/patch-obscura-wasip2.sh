@@ -27,6 +27,22 @@
 #     `serve --workers` (both run child processes) report that they can't.
 # obscura-lock.patch is Cargo.lock after those dependency changes.
 #
+# The rest fix what obscura gets wrong on any engine, in the order they
+# apply (each is a candidate to send upstream):
+#   - obscura-text.patch: a button is as wide as its label in the font it is
+#     drawn in, plus its inner boxes' padding; and a glyph drawn at a
+#     fractional x keeps its right edge (swash cuts it off).
+#   - obscura-css-color.patch: relative colours, `rgb(from ...)` and
+#     `hsl(from ...)`, with calc() in the channels.
+#   - obscura-canvas.patch: the 2D canvas draws with tiny-skia: paths,
+#     Path2D, clip(), transforms, and text that is measured and drawn in a
+#     real font. Upstream's is a placeholder.
+#   - obscura-layout.patch: `height: 100%` resolves under a stretched item of
+#     a row flex container; only list items that are blocks get a marker; a
+#     box-shadow's blur fades for opaque colours too.
+#   - obscura-web-api.patch: `new Headers([[name, value]])` takes the pairs,
+#     and an error logged to the console says what it is.
+#
 # It also replaces the Liberation fonts obscura embeds for screenshots.
 # obscura ships Liberation 1.07.4, which is under the Liberation Fonts
 # license: GPL-2.0 with a font exception. Liberation 2.1.5 is the same
@@ -37,7 +53,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 [ -f crates/obscura-js/Cargo.toml ] || { echo "patch-obscura-wasip2: not in the obscura source dir" >&2; exit 1; }
 
-for patch in obscura-wasip2.patch obscura-lock.patch; do
+for patch in obscura-wasip2.patch obscura-lock.patch \
+    obscura-text.patch obscura-css-color.patch obscura-canvas.patch \
+    obscura-layout.patch obscura-web-api.patch; do
     if git apply --reverse --check "$HERE/$patch" 2>/dev/null; then
         echo "patch-obscura-wasip2: $patch is already applied"
     else

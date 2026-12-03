@@ -1,0 +1,80 @@
+diff --git a/crates/obscura-render/src/dom.rs b/crates/obscura-render/src/dom.rs
+index 7508946..6375882 100644
+--- a/crates/obscura-render/src/dom.rs
++++ b/crates/obscura-render/src/dom.rs
+@@ -5583,12 +5583,20 @@ fn layout_dom_once(
+                             && rendered_parent(tree, id)
+                                 .and_then(|parent| styles.get(&parent))
+                                 .is_some_and(|parent| {
++                                    let column = matches!(parent.flex_direction, Some(
++                                        taffy::FlexDirection::Column
++                                            | taffy::FlexDirection::ColumnReverse
++                                    ));
++                                    // In a row, an item stretched across the
++                                    // line takes the line's height, which is
++                                    // definite: its children's percentage
++                                    // heights resolve against it.
++                                    let alignment = style.align_self.or(parent.align_items);
++                                    let stretched = alignment.is_none()
++                                        || alignment == Some(taffy::AlignItems::STRETCH);
+                                     parent.display == crate::Display::Flex
+                                         && !parent.internal_flex_container
+-                                        && matches!(parent.flex_direction, Some(
+-                                            taffy::FlexDirection::Column
+-                                                | taffy::FlexDirection::ColumnReverse
+-                                        ))
++                                        && (column || stretched)
+                                 })
+                     });
+             let reused_computed_style = fresh_styles
+diff --git a/crates/obscura-render/src/paint.rs b/crates/obscura-render/src/paint.rs
+index 5069b07..d69a008 100644
+--- a/crates/obscura-render/src/paint.rs
++++ b/crates/obscura-render/src/paint.rs
+@@ -5663,7 +5663,10 @@ fn paint_laid_dom_scrolled(
+         // List-item marker (bullet or number), drawn in the indent to the left
+         // of the item's content box. `list_style` is inherited and resolved,
+         // so `None` (e.g. a nav `<ul style="list-style:none">`) suppresses it.
+-        if name.local.as_ref() == "li" {
++        // Only a list item has a marker: an `li` whose `display` is flex,
++        // grid or inline (a breadcrumb, a tab bar) is not one. Block stands
++        // for `list-item` here.
++        if name.local.as_ref() == "li" && style.display == crate::Display::Block && !style.is_inline_block {
+             if let Some(marker) = list_marker_text(tree, nid, style.list_style) {
+                 let fsize = style.font_size.unwrap_or(16.0);
+                 let color = style.color.unwrap_or([0, 0, 0, 255]);
+@@ -7352,22 +7355,28 @@ fn paint_box_shadow(
+         let steps: u32 = (blur.ceil() as u32).clamp(2, 24);
+         // Per-layer alpha chosen so `steps` source-over composites reach the target
+         // alpha at the core: 1 - (1 - a)^steps == A  =>  a = 1 - (1 - A)^(1/steps).
+-        let a_frac = color[3] as f32 / 255.0;
++        // Capped below 1: for an opaque shadow colour the formula gives every
++        // layer full alpha, which paints the whole blur radius solid.
++        let a_frac = (color[3] as f32 / 255.0).min(0.98);
+         let per = 1.0 - (1.0 - a_frac).powf(1.0 / steps as f32);
+         let layer_alpha = (per * 255.0).round().clamp(1.0, 255.0) as u8;
+         let layer_color = [color[0], color[1], color[2], layer_alpha];
+         for j in 0..steps {
+-            // j = 0 is the solid core (expansion 0); j = steps-1 reaches the blur
+-            // radius. Larger rects paint first, smaller (more-covered) ones on top.
+-            let e = blur * (j as f32) / ((steps - 1) as f32);
++            // The blur straddles the shadow's edge: half of it inside, half
++            // outside, so the edge itself is at half strength, as a Gaussian
++            // of the CSS blur radius leaves it. j = 0 is the innermost layer.
++            let e = blur * ((j as f32) / ((steps - 1) as f32) - 0.5);
++            if w0 + 2.0 * e <= 0.0 || h0 + 2.0 * e <= 0.0 {
++                continue;
++            }
+             fill_shadow_rect(
+                 &mut shadow_pixmap,
+                 x0 - e - left as f32,
+                 y0 - e - top as f32,
+                 w0 + 2.0 * e,
+                 h0 + 2.0 * e,
+-                rx0 + e,
+-                ry0 + e,
++                (rx0 + e).max(0.0),
++                (ry0 + e).max(0.0),
+                 layer_color,
+                 Some(&shadow_mask),
+             );
