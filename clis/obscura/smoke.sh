@@ -80,9 +80,18 @@ expect "$("${page[@]}" --eval 'new Headers([["X-A", "1"], ["x-b", "2"]]).get("x-
 # The response as it came, to stdout.
 expect "$("${page[@]}" --dump original)" '<p id="p">from markup</p>'
 
-# A screenshot is a PNG of the default viewport, 1280 by 720.
-"${page[@]}" --screenshot /data/page.png > /dev/null
+# A screenshot is a PNG of the default viewport, 1280 by 720, and with
+# --dump the same load prints the page too.
+expect "$("${page[@]}" --screenshot /data/page.png --dump text)" "1-2-3 from script"
 expect "$(od -An -tx1 -N24 "$WORK/data/page.png" | tr -d ' \n')" "89504e470d0a1a0a0000000d4948445200000500000002d0"
+# Without --dump it prints nothing (expect matches substrings: bracketed).
+expect "[$(( $("${page[@]}" --screenshot /data/page.png | wc -c) ))]" "[0]"
+
+# A text dump leaves out what a browser running scripts never shows.
+cat > "$WORK/data/noscript.html" <<'HTML'
+<!doctype html><body><noscript><p>JavaScript is required</p></noscript><p>shown</p></body>
+HTML
+expect "[$(wasmtime run --dir "$WORK/data::/data" "$OUT/component.wasm" fetch --quiet file:///data/noscript.html --dump text)]" "[shown]"
 
 # Over the network, with TLS: the certificates are built in.
 expect "$(wasmtime run -S inherit-network -S allow-ip-name-lookup "$OUT/component.wasm" \

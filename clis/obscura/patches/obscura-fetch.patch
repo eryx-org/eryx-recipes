@@ -1,0 +1,211 @@
+diff --git a/crates/obscura-cli/src/main.rs b/crates/obscura-cli/src/main.rs
+index 73ee5ef..0cc05fd 100644
+--- a/crates/obscura-cli/src/main.rs
++++ b/crates/obscura-cli/src/main.rs
+@@ -1633,6 +1633,11 @@ async fn run_fetch(
+                     std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+                 );
+             }
++            // An explicit --dump as well: the same settled page, read after
++            // the capture, instead of a second load for it.
++            if dump_specified {
++                write_or_print(render_dump(&mut page, dump), output.as_ref()).await?;
++            }
+             context.save_storage();
+             return Ok(());
+         }
+@@ -1645,17 +1650,7 @@ async fn run_fetch(
+         }
+     }
+ 
+-    let rendered = match dump {
+-        DumpFormat::Html => dump_html(&page),
+-        DumpFormat::Text => dump_text(&mut page),
+-        DumpFormat::Links => dump_links(&page),
+-        DumpFormat::Markdown => dump_markdown(&mut page),
+-        DumpFormat::Assets => dump_assets(&page),
+-        DumpFormat::Cookies => dump_cookies(&page),
+-        // Handled above via the short-circuit branch; unreachable here.
+-        DumpFormat::Original => unreachable!("Original dump handled before page navigation"),
+-    };
+-    write_or_print(rendered, output.as_ref()).await?;
++    write_or_print(render_dump(&mut page, dump), output.as_ref()).await?;
+ 
+     // Save cookies to disk if storage_dir is configured
+     context.save_storage();
+@@ -1663,6 +1658,20 @@ async fn run_fetch(
+     Ok(())
+ }
+ 
++/// The page as `dump` asks for it. `Original` never reaches a page: it is
++/// fetched before navigation.
++fn render_dump(page: &mut Page, dump: DumpFormat) -> String {
++    match dump {
++        DumpFormat::Html => dump_html(page),
++        DumpFormat::Text => dump_text(page),
++        DumpFormat::Links => dump_links(page),
++        DumpFormat::Markdown => dump_markdown(page),
++        DumpFormat::Assets => dump_assets(page),
++        DumpFormat::Cookies => dump_cookies(page),
++        DumpFormat::Original => unreachable!("Original dump handled before page navigation"),
++    }
++}
++
+ async fn fetch_original_response(
+     url_str: &str,
+     proxy: Option<String>,
+@@ -2057,10 +2066,12 @@ fn extract_readable_text(dom: &obscura_dom::DomTree, node_id: obscura_dom::NodeI
+ 
+                 // Boilerplate elements rarely contain content the user wants to
+                 // scrape — strip them so `--dump text` returns the article body
+-                // instead of menus, footers, and cookie banners.
++                // instead of menus, footers, and cookie banners. A noscript's
++                // content is for browsers without scripts, and this one runs
++                // them: it is raw markup text here, never shown.
+                 if matches!(
+                     tag,
+-                    "script" | "style" | "nav" | "header" | "footer" | "aside"
++                    "script" | "style" | "noscript" | "template" | "nav" | "header" | "footer" | "aside"
+                 ) {
+                     continue;
+                 }
+diff --git a/crates/obscura-js/src/ops.rs b/crates/obscura-js/src/ops.rs
+index 8fdfb02..f19395d 100644
+--- a/crates/obscura-js/src/ops.rs
++++ b/crates/obscura-js/src/ops.rs
+@@ -607,6 +607,9 @@ pub struct ObscuraState {
+     /// transport client across pages, so the client's aggregate counter cannot
+     /// be used as a page-readiness signal.
+     pub page_in_flight: Arc<std::sync::atomic::AtomicU32>,
++    /// How many requests this runtime has started, which the settle policy
++    /// samples to tell a request the page just made from a lingering one.
++    pub page_requests_started: Arc<std::sync::atomic::AtomicU64>,
+     /// Monotonic generation for observable changes to the connected document.
+     /// The browser settle policy samples this to distinguish useful deferred
+     /// rendering work from unrelated long-lived timers.
+@@ -826,6 +829,7 @@ impl ObscuraState {
+         self.blocked_urls = parent.blocked_urls.clone();
+         self.intercept_enabled = parent.intercept_enabled;
+         self.page_in_flight = parent.page_in_flight.clone();
++        self.page_requests_started = parent.page_requests_started.clone();
+         #[cfg(feature = "stealth")]
+         {
+             self.stealth_client = parent.stealth_client.clone();
+@@ -891,6 +895,7 @@ impl ObscuraState {
+             pending_frame_messages: Vec::new(),
+             pending_frame_message_bytes: 0,
+             page_in_flight: Arc::new(std::sync::atomic::AtomicU32::new(0)),
++            page_requests_started: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+             activity_generation: 0,
+             document_generation: 0,
+             base_url_cache: RefCell::new(None),
+@@ -4787,7 +4792,10 @@ async fn fetch_url_inner(
+         (
+             jar,
+             in_flight,
+-            Arc::clone(&gs.page_in_flight),
++            {
++                gs.page_requests_started.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                Arc::clone(&gs.page_in_flight)
++            },
+             itx,
+             gs.intercept_page_id.clone(),
+             request_id,
+@@ -10198,7 +10206,10 @@ async fn op_load_image_metadata(state: Rc<RefCell<OpState>>, nid: u32, frame_id:
+             request,
+             RenderResourceFetcher::from_state(&gs),
+             has_page_transport(&gs),
+-            Arc::clone(&gs.page_in_flight),
++            {
++                gs.page_requests_started.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++                Arc::clone(&gs.page_in_flight)
++            },
+             blocked,
+         )
+     };
+diff --git a/crates/obscura-js/src/runtime.rs b/crates/obscura-js/src/runtime.rs
+index a4f2dc4..e5e0c56 100644
+--- a/crates/obscura-js/src/runtime.rs
++++ b/crates/obscura-js/src/runtime.rs
+@@ -1404,6 +1404,7 @@ impl ObscuraJsRuntime {
+         gs.document_generation = gs.document_generation.wrapping_add(1);
+         gs.activity_generation = 0;
+         gs.page_in_flight = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
++        gs.page_requests_started = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+         gs.already_started_scripts.borrow_mut().clear();
+         // A new document owns a fresh retained scene and resource cache.
+         #[cfg(feature = "render")]
+@@ -3841,6 +3842,10 @@ impl ObscuraJsRuntime {
+         self.state.borrow().activity_generation
+     }
+ 
++    fn page_requests_started(&self) -> u64 {
++        self.state.borrow().page_requests_started.load(std::sync::atomic::Ordering::Relaxed)
++    }
++
+     fn has_pending_network_requests(&self) -> bool {
+         let state = self.state.borrow();
+         state
+@@ -4173,6 +4178,13 @@ impl ObscuraJsRuntime {
+         );
+         let mut generation = self.activity_generation();
+         let mut quiet_since: Option<tokio::time::Instant> = None;
++        // The grace is the settle's first second, or a second from the page's
++        // most recent request, whichever ends later: a request the page made
++        // a moment ago is the page loading its data (a dashboard's queries,
++        // issued once its code has loaded), where one pending since the start
++        // is as likely a long poll.
++        let mut requests_started = self.page_requests_started();
++        let mut work_window_end = external_work_deadline;
+         let result = loop {
+             #[cfg(feature = "render")]
+             self.service_render_resources();
+@@ -4189,10 +4201,17 @@ impl ObscuraJsRuntime {
+             let near_timeout = self
+                 .next_pending_timeout_delay_ms()
+                 .is_some_and(|delay| delay <= quiet.as_secs_f64() * 2_000.0);
+-            let external_work_pending = now < external_work_deadline
++            let next_requests_started = self.page_requests_started();
++            if next_requests_started != requests_started {
++                requests_started = next_requests_started;
++                work_window_end = work_window_end.max(now + external_work_grace);
++            }
++            let external_work_pending = now < work_window_end
+                 && (self.has_pending_network_requests() || self.has_pending_dynamic_scripts());
+             if external_work_pending {
+-                activity_deadline = deadline.min(external_work_deadline + activity_tail);
++                // DOM changes count until a tail past the work, which is when
++                // its responses are committed.
++                activity_deadline = deadline.min(now.max(external_work_deadline) + activity_tail);
+                 generation = next_generation;
+                 quiet_since = None;
+             } else if now < activity_deadline && near_timeout {
+@@ -4216,7 +4235,7 @@ impl ObscuraJsRuntime {
+             // a fallback for a hung request, a quiet-window expiry, or the
+             // caller's absolute budget; it is not a periodic polling quantum.
+             let policy_deadline = if external_work_pending {
+-                external_work_deadline
++                work_window_end
+             } else if now < activity_deadline && near_timeout {
+                 activity_deadline
+             } else {
+@@ -4236,9 +4255,19 @@ impl ObscuraJsRuntime {
+                     + std::time::Duration::from_millis(SYNCHRONOUS_TASK_FLOOR_MS)
+                     + std::time::Duration::from_millis(WATCHDOG_SCHEDULING_MARGIN_MS),
+             );
++            let tick_started = tokio::time::Instant::now();
+             let tick =
+                 tokio::time::timeout_at(policy_deadline, self.run_cooperative_event_loop_tick())
+             .await;
++            // A task that runs for a while is the page working, not quiet:
++            // the activity tail counts idle time, so a slow engine (or a
++            // heavy commit) doesn't use it up while the page is still busy.
++            if tick_started < activity_deadline {
++                let busy = tokio::time::Instant::now().saturating_duration_since(tick_started);
++                if busy > quiet {
++                    activity_deadline = deadline.min(activity_deadline + busy);
++                }
++            }
+             let tick_fired = self.disarm_watchdog(tick_watchdog);
+             if tick_fired {
+                 break Ok(());

@@ -44,6 +44,11 @@
 #     marker; a box-shadow's blur fades for opaque colours too.
 #   - obscura-web-api.patch: `new Headers([[name, value]])` takes the pairs,
 #     and an error logged to the console says what it is.
+#   - obscura-fetch.patch: the default settle waits for requests the page
+#     starts late (a dashboard's queries, issued once its code has loaded)
+#     instead of returning a second into the settle; `--dump` with
+#     `--screenshot` prints the dump from the same load; and `--dump text`
+#     leaves out <noscript> and <template> content.
 #
 # It also replaces the Liberation fonts obscura embeds for screenshots.
 # obscura ships Liberation 1.07.4, which is under the Liberation Fonts
@@ -57,7 +62,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 for patch in obscura-wasip2.patch obscura-lock.patch \
     obscura-text.patch obscura-css-color.patch obscura-canvas.patch \
-    obscura-layout.patch obscura-web-api.patch; do
+    obscura-layout.patch obscura-web-api.patch obscura-fetch.patch; do
     if git apply --reverse --check "$HERE/$patch" 2>/dev/null; then
         echo "patch-obscura-wasip2: $patch is already applied"
     else
