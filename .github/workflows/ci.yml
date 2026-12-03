@@ -97,7 +97,7 @@ jobs:
         && ((github.event_name == 'push' && github.ref == 'refs/heads/main')
         || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)))
         && '["self-hosted","eryx-desktop"]' || '"ubuntu-latest"' }}
-      # Each lane's commands to build, as a JSON list of {cli, wasi_sdk?}
+      # Each lane's commands to build, as a JSON list of {cli, wasi_sdk?, threads?}
       # (`[]` skips the lane).
       rust: ${{ steps.matrix.outputs.rust }}
       c: ${{ steps.matrix.outputs.c }}
@@ -218,6 +218,12 @@ jobs:
       # crate compiles Oniguruma).
       - if: matrix.wasi_sdk && steps.cache.outputs.cache-hit != 'true'
         run: mise run ensure-wasi-sdk
+      # A command with `[build] threads` (pnpm) builds for wasm32-wasip3,
+      # against the cooperative-threads sysroot of a WASI SDK of its own.
+      - if: matrix.threads && steps.cache.outputs.cache-hit != 'true'
+        run: |
+          rustup target add wasm32-wasip3
+          mise run ensure-wasi-sdk -- threads
       - if: steps.cache.outputs.cache-hit != 'true'
         run: mise run build-cli -- "$CLI"
         env:

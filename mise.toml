@@ -46,6 +46,10 @@ version = "1.4.0"
 # picks up wasm clang for proc-macro builds), so builds install it on demand.
 [vars]
 wasi_sdk_version = "wasi-sdk-33"
+# The WASI SDK a Rust recipe with `[build] threads` (pnpm) links: its
+# cooperative-threads sysroot, which wasi-sdk-34 is the first to have. A pin
+# of its own, so moving it doesn't rebuild the C recipes.
+wasi_sdk_threads_version = "wasi-sdk-34"
 # The eryx commit whose eryx-build builds the commands, and whose WIT
 # (wit/process.wit) git is built against. Until eryx-build is on crates.io
 # (eryx-org/eryx#997) it's installed from git at this commit. It needs to be
@@ -56,8 +60,11 @@ wasi_sdk_version = "wasi-sdk-33"
 # `std_tool` and Go-lane `[build] wit` build Go's own commands (go and its
 # tools), and eryx-org/eryx#1271, whose C lane substitutes `{dep:...}` in
 # every build system's flags and whose exit-code shim also replaces `_exit`
-# (gzip relies on both).
-eryx_rev = "ff63bf306bef4b1cc26cf616b333b6a52448a649"
+# (gzip relies on both), and eryx-org/eryx#1299, whose Rust lane builds a
+# `[build] threads` manifest for wasm32-wasip3 with cooperative threads
+# (pnpm).
+# TODO(#102): #1299's branch until it merges; move to main's commit then.
+eryx_rev = "e9acf0bfb7c5cabbddc8ea43f9491708f890af87"
 # The eryx commit coreutils' recipe (clis/coreutils.toml and its uucore patch)
 # is fetched from: eryx keeps building it for its embedded coreutils, and we
 # publish the same build. `mise run bump-coreutils` moves it.
@@ -128,11 +135,15 @@ echo "{{vars.license_classifier_version}}" > scratch/tools/license-classifier-ve
 """
 
 [tasks.ensure-wasi-sdk]
-description = "Install the WASI SDK if it isn't installed"
+description = "Install the WASI SDK if it isn't installed. With `-- threads`, the one recipes with `[build] threads` use (vars.wasi_sdk_threads_version)"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
-SPEC="github:WebAssembly/wasi-sdk@{{vars.wasi_sdk_version}}"
+VERSION="{{vars.wasi_sdk_version}}"
+if [ "${1:-}" = threads ]; then
+    VERSION="{{vars.wasi_sdk_threads_version}}"
+fi
+SPEC="github:WebAssembly/wasi-sdk@$VERSION"
 mise where "$SPEC" >/dev/null 2>&1 || mise install "$SPEC"
 [ -f "$(mise where "$SPEC")/bin/clang" ] || { echo "WASI SDK install incomplete: no clang" >&2; exit 1; }
 """
@@ -160,7 +171,12 @@ case "$NAME" in
 esac
 # The C lane needs the WASI SDK. Export it if installed, but don't install it
 # for Rust and Go builds; C manifests point at ensure-wasi-sdk when it's missing.
-if SDK="$(mise where "github:WebAssembly/wasi-sdk@{{vars.wasi_sdk_version}}" 2>/dev/null)"; then
+# A recipe with `[build] threads` needs its own (`ensure-wasi-sdk -- threads`).
+SDK_VERSION="{{vars.wasi_sdk_version}}"
+if [ "$(python3 scripts/publish.py lane "$MANIFEST")" = rust-threads ]; then
+    SDK_VERSION="{{vars.wasi_sdk_threads_version}}"
+fi
+if SDK="$(mise where "github:WebAssembly/wasi-sdk@$SDK_VERSION" 2>/dev/null)"; then
     export WASI_SDK_PATH="$SDK"
 fi
 scratch/tools/bin/eryx-build "$MANIFEST"
@@ -195,8 +211,8 @@ curl -fsSL "https://raw.githubusercontent.com/eryx-org/eryx/{{vars.eryx_rev}}/cr
 """
 
 [tasks.ensure-rust-src]
-description = "Install rust-src and the wasm32-wasip2 target, which the notices read the standard library and its wasi-libc from"
-run = "rustup component add rust-src && rustup target add wasm32-wasip2"
+description = "Install rust-src and the wasm32-wasip2 and wasm32-wasip3 targets, which the notices read the standard library and its wasi-libc from"
+run = "rustup component add rust-src && rustup target add wasm32-wasip2 wasm32-wasip3"
 
 [tasks.notices]
 description = "Write built commands' notices. Usage: mise run notices -- OUTDIR NAME..."

@@ -20,7 +20,8 @@ The toolchains are mounted read-only from where this checkout's pins put them
 (`toolchain`), never from paths in the arguments: eryx-build
 (scratch/tools), the Rust toolchain mise.toml pins (its rustup toolchain
 dir, with the wasm32-wasip2 target), wasm-tools, wasmtime and wit-bindgen
-(mise), the WASI SDK (mise, at vars.wasi_sdk_version) and the wasip3 Go fork
+(mise), the WASI SDK (mise, at vars.wasi_sdk_version, or
+vars.wasi_sdk_threads_version for a recipe with `[build] threads`) and the wasip3 Go fork
 (scratch/go-wasip3, as scripts/bootstrap-go-wasip3.sh leaves it), each that's
 installed. Cargo's home (crates, git checkouts) is DIR/cargo-home, at the
 path the host's CARGO_HOME has, so the paths a build records are the same in
@@ -202,11 +203,13 @@ def mise(*args):
     return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else None
 
 
-def toolchain():
+def toolchain(sdk_pin="wasi_sdk_version"):
     """The toolchains a command's build and smoke test use, where this
     checkout's pins put them, as {name: directory}: each installed one, and
     eryx-build, which must be. They're mounted at these paths, as the build
-    outside the sandbox sees them (Docker follows links in a mount's source)"""
+    outside the sandbox sees them (Docker follows links in a mount's source).
+    `sdk_pin` is the mise.toml var naming the WASI SDK: a recipe with
+    `[build] threads` builds with vars.wasi_sdk_threads_version's"""
     pins = tomllib.loads((REPO / "mise.toml").read_text())
     tools = REPO / "scratch/tools"
     rev = tools / "eryx-rev"
@@ -220,7 +223,7 @@ def toolchain():
         path = mise("bin-paths", spec)
         if path and (Path(path) / name).is_file():
             found[name] = Path(path)
-    sdk = mise("where", f"github:WebAssembly/wasi-sdk@{pins['vars']['wasi_sdk_version']}")
+    sdk = mise("where", f"github:WebAssembly/wasi-sdk@{pins['vars'][sdk_pin]}")
     if sdk and (Path(sdk) / "bin/clang").is_file():
         found["wasi-sdk"] = Path(sdk)
     # The toolchain dir itself (bin/rustc, lib/rustlib/<target>), not
@@ -284,9 +287,17 @@ def manifest(name):
     return path
 
 
+def sdk_pin(path):
+    """The mise.toml var naming the WASI SDK the manifest at `path` builds
+    with: a Rust one with `[build] threads` links a sysroot only a newer SDK
+    than the C recipes' has"""
+    lane = load("publish").lane(tomllib.loads((REPO / path).read_text()))
+    return "wasi_sdk_threads_version" if lane == "rust-threads" else "wasi_sdk_version"
+
+
 def build_cli(args):
     path = manifest(args.name)
-    tools = toolchain()
+    tools = toolchain(sdk_pin(path))
     scratch_dir = new_scratch(args.scratch)
     # Directories the build's mounts go on, made here so they're the
     # caller's, not root's

@@ -160,6 +160,11 @@ class Mounts(unittest.TestCase):
                  "wasmtime": Path("/opt/wasmtime")}
         self.assertEqual(sandbox.bin_dirs(tools), [Path("/opt/wasmtime"), Path("/opt/rust/bin")])
 
+    def test_a_recipe_with_threads_builds_with_its_own_wasi_sdk(self):
+        self.assertEqual(sandbox.sdk_pin("clis/sd/sd.toml"), "wasi_sdk_version")
+        self.assertEqual(sandbox.sdk_pin("clis/curl/curl.toml"), "wasi_sdk_version")
+        self.assertEqual(sandbox.sdk_pin("clis/pnpm/pnpm.toml"), "wasi_sdk_threads_version")
+
     def test_names(self):
         for name in ("../x", "x/y", "-x", "X", ""):
             with self.subTest(name=name), self.assertRaises(SystemExit):

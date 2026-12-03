@@ -80,7 +80,7 @@ mise run list-clis                # every command and its manifest
 
 eryx-build itself takes a name to mean `clis/<name>.toml`, so `build-cli` passes it the manifest's path. After a build, `mise run notices -- OUTDIR rg` writes the command's third-party notices and its SPDX 2.3 SBOM, `<name>.spdx.json` (see `scripts/notices.py`), and `mise run notices-check` checks every published command's notice entries (its `notices.toml`, and `third_party/manual.toml`'s for its lane).
 
-`build-cli` installs eryx-build from eryx-org/eryx at `mise.toml`'s `eryx_rev` into `scratch/tools` the first time. C recipes need the WASI SDK (`mise run ensure-wasi-sdk`), and gh needs the wasip3 Go fork (`scripts/bootstrap-go-wasip3.sh`). Sources and outputs go in the git-ignored `scratch/`.
+`build-cli` installs eryx-build from eryx-org/eryx at `mise.toml`'s `eryx_rev` into `scratch/tools` the first time. C recipes need the WASI SDK (`mise run ensure-wasi-sdk`), gh needs the wasip3 Go fork (`scripts/bootstrap-go-wasip3.sh`), and a Rust recipe with threads (pnpm, [below](#threads)) needs a newer WASI SDK (`mise run ensure-wasi-sdk -- threads`) and `rustup target add wasm32-wasip3`. Sources and outputs go in the git-ignored `scratch/`.
 
 Go itself is four commands, built from the fork's own tree (eryx-build's `std_tool`) with `clis/go/patches/go-wasip3.patch`:
 
@@ -89,6 +89,15 @@ Go itself is four commands, built from the fork's own tree (eryx-build's `std_to
 - Modules must be vendored: go.env sets `GOPROXY=off`.
 - Don't set `GOFLAGS` in the sandbox. It replaces go.env's `-mod=vendor -trimpath -p=1` rather than adding to it, and without `-trimpath` the prebuilt cache never matches, so every build recompiles the standard library.
 - The archive isn't published or uploaded yet, because eryx can't mount it yet. CI builds it to smoke-test go, and caches it with go's component.
+
+### Threads
+
+wasip2 has no threads, so most Rust recipes patch them out (fd walks sequentially, swc's pool runs on the caller's thread). A tool built around them can instead set `[build] threads = true`: eryx-build then builds it for `wasm32-wasip3` against the cooperative-threads wasi-libc in the WASI SDK at `mise.toml`'s `wasi_sdk_threads_version`, where `std::thread`, rayon and tokio's multi-thread runtime work. pnpm is built this way.
+
+- One thread runs at a time, until it blocks or yields. Nothing runs in parallel, and a thread that spins without yielding stalls the rest.
+- The host must turn on the component model's threading builtins: eryx does, and the wasmtime CLI takes `-W component-model-threading -S p3` (as the smoke tests pass).
+- Every thread is a fiber in the host, and wasmtime allows a store 64. Past that the command fails, not the spawn, so cap the tool's pools (see pnpm's patch).
+- `scripts/publish.py lane <manifest>` calls such a recipe's lane `rust-threads`: its build inputs include that SDK pin, CI's matrix marks it `threads`, and its notices list the SDK's wasi-libc instead of the one Rust ships.
 
 ### Building a command in the sandbox
 

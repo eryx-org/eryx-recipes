@@ -1,8 +1,9 @@
 name: Commands toolchain
 description: >-
   Every command lane's toolchain, where scripts/sandbox.py mounts it from:
-  eryx-build at mise.toml's eryx_rev, the pinned Rust with wasm32-wasip2,
-  wasmtime, wasm-tools and wit-bindgen (mise), the WASI SDK, and the wasip3
+  eryx-build at mise.toml's eryx_rev, the pinned Rust with wasm32-wasip2 and
+  wasm32-wasip3, wasmtime, wasm-tools and wit-bindgen (mise), the WASI SDKs
+  (the C lane's and the threads one), and the wasip3
   Go fork in scratch/go-wasip3 (from main's cache when there is one). A Go
   build outside the sandbox needs ERYX_GO_WASIP3_ROOT set to that.
 
@@ -11,8 +12,8 @@ description: >-
 inputs:
   wasip2-target:
     description: >-
-      Whether to add rustup's wasm32-wasip2 target. sandbox.yml leaves it out
-      for the Go lane, which builds without it, so that keeps being tested.
+      Whether to add rustup's wasm targets. sandbox.yml leaves them out
+      for the Go lane, which builds without them, so that keeps being tested.
     default: "true"
 runs:
   using: composite
@@ -24,11 +25,15 @@ runs:
         install_args: rust aqua:bytecodealliance/wasmtime cargo:wasm-tools github:bytecodealliance/wit-bindgen
         cache: false
     - uses: ./.github/actions/eryx-build
+    # wasm32-wasip3 too, for a Rust recipe with `[build] threads`.
     - if: inputs.wasip2-target == 'true'
       shell: bash
-      run: rustup target add wasm32-wasip2
+      run: rustup target add wasm32-wasip2 wasm32-wasip3
+    # The C lane's, and the one a recipe with `[build] threads` links.
     - shell: bash
-      run: mise run ensure-wasi-sdk
+      run: |
+        mise run ensure-wasi-sdk
+        mise run ensure-wasi-sdk -- threads
     # The fork as ci.yml's Go lane builds it, from its cache when main has
     # saved one
     - name: Restore the wasip3 Go toolchain

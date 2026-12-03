@@ -1,0 +1,73 @@
+# Build manifest for pnpm (`pnpm`) as a WASI (wasip3) component with
+# cooperative threads, via the Rust lane. Built by `mise run build-cli -- pnpm`.
+#
+# pnpm 12 is a Rust workspace with no Node.js in it, built around threads:
+# a multi-thread tokio runtime, a rayon pool, blocking writers fed by async
+# tasks. wasip2 has none, so this is the one Rust recipe built with
+# `[build] threads`: for wasm32-wasip3 against the WASI SDK's
+# cooperative-threads wasi-libc, where `std::thread` works and one thread
+# runs at a time. The host has to turn on the component model's threading
+# builtins to run it (eryx does; `wasmtime run -W component-model-threading
+# -S p3`).
+#
+# Upstream has a wasm build of its own (wasm32-wasip1-threads, for StackBlitz
+# WebContainers) whose network and some filesystem calls go to a Node.js
+# supervisor. The patch replaces that supervisor with code in the guest
+# (shim/, see patches/patch-pnpm-wasip3.sh), and everything else builds as
+# upstream's wasm build does. So pnpm's behaviour is that build's: its store
+# is `v11-wasm`, and its SQLite index uses a rollback journal.
+#
+# What's been run, inside eryx and under wasmtime: `pnpm add` and `pnpm
+# install --frozen-lockfile --ignore-scripts`, of a 72-package tree. Other
+# commands build as upstream's wasm build has them, untried here. What can't
+# work:
+#   - lifecycle scripts, `pnpm run`, `exec` and `dlx`: WASI has no processes,
+#     and the sandbox no Node.js. Install with `--ignore-scripts`.
+#   - `pnpm publish` and anything else that uploads: the shim only fetches.
+#   - prompts: nothing answers them.
+# A sandbox's filesystem may have no symlinks or hard links; then set
+# `nodeLinker: hoisted` and `packageImportMethod: copy` in pnpm-workspace.yaml
+# (pnpm 12 doesn't read them from .npmrc).
+#
+# Requests go through `$HTTPS_PROXY`/`$HTTP_PROXY` when set, and trust the
+# CAs in `$SSL_CERT_FILE` (else the bundled webpki roots): eryx's child
+# proxy. pnpm asks for 8 at a time (natively 64), to stay inside a sandbox's
+# connection limit; `networkConcurrency` changes that. Request timeouts
+# aren't applied: the sandbox's own time limit is the backstop.
+
+name = "pnpm"
+description = "pnpm — fast, disk space efficient package manager (Rust, wasip3 with cooperative threads)"
+# SPDX expression for the upstream source, recorded in provenance.json. The
+# repo's pnpr/ directory is PolyForm Shield, but nothing of it is in the CLI.
+license = "MIT"
+lang = "rust"
+
+[source]
+repo = "https://github.com/pnpm/pnpm.git"
+ref = "v12.26.0"
+commit = "efe9d4f9042f73c46217a1810ea246d625d670c1"
+# Local working copy the driver builds from; fetched on first build.
+dir = "scratch/pnpm"
+
+[build]
+# cargo binary to build (pnpm-cli's) → artifact is pnpm.wasm.
+bin = "pnpm"
+# wasm32-wasip3 with the WASI SDK's cooperative-threads sysroot.
+threads = true
+vendor_patch = "clis/pnpm/patches/patch-pnpm-wasip3.sh"
+
+[build.env]
+# tokio only builds its multi-thread runtime and `fs` for WASI with this, as
+# upstream's wasm build sets it.
+RUSTFLAGS = "--cfg tokio_unstable"
+# cap-primitives and io-lifetimes use std's unstable WASI extension traits.
+RUSTC_BOOTSTRAP = "1"
+# The bundled SQLite, built for threads as upstream's wasm build does.
+LIBSQLITE3_FLAGS = "-USQLITE_THREADSAFE -DSQLITE_THREADSAFE=1"
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/pnpm-component"
