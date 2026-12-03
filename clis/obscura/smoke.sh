@@ -44,5 +44,13 @@ expect "$(od -An -tx1 -N24 "$WORK/data/page.png" | tr -d ' \n')" "89504e470d0a1a
 expect "$(wasmtime run -S inherit-network -S allow-ip-name-lookup "$OUT/component.wasm" \
     fetch --quiet https://example.com --dump text)" "documentation examples"
 
+# And with a CA bundle named by SSL_CERT_FILE, as eryx gives every command
+# its proxy's: those roots are added to the built-in ones.
+mkdir -p "$WORK/etc"
+cp "$(readlink -f /etc/ssl/certs/ca-certificates.crt)" "$WORK/etc/ca-certificates.crt"
+expect "$(wasmtime run -S inherit-network -S allow-ip-name-lookup --dir "$WORK/etc::/etc" \
+    --env SSL_CERT_FILE=/etc/ca-certificates.crt "$OUT/component.wasm" \
+    fetch --quiet https://example.com --dump text)" "documentation examples"
+
 # WASI has no child processes for scrape's workers.
 expect_status 1 wasmtime run "$OUT/component.wasm" scrape --quiet https://example.com

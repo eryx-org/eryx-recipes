@@ -915,7 +915,7 @@ index 64b5608..a4f2dc4 100644
              cdp_context_id: 1,
              import_map,
 diff --git a/crates/obscura-net/Cargo.toml b/crates/obscura-net/Cargo.toml
-index 28f7b63..84802c9 100644
+index 28f7b63..28359cf 100644
 --- a/crates/obscura-net/Cargo.toml
 +++ b/crates/obscura-net/Cargo.toml
 @@ -12,6 +12,8 @@ stealth = ["wreq", "wreq-util", "futures-util"]
@@ -927,8 +927,19 @@ index 28f7b63..84802c9 100644
  # Keep embedded consumers above the vulnerable transitive zstd requirements.
  compression-codecs = { version = "0.4.46", default-features = false }
  tokio = { workspace = true }
+@@ -32,6 +34,10 @@ futures-util = { version = "0.3", optional = true }
+ # Pin exact versions so the build always resolves to the API wreq_client.rs targets.
+ wreq-util = { path = "../../vendor/wreq-util", version = "=3.0.0-rc.12", optional = true, features = ["emulation-compression"] }
+ 
++# The built-in roots, to add SSL_CERT_FILE's to: see `get_client`.
++[target.'cfg(target_os = "wasi")'.dependencies]
++webpki-root-certs = "1"
++
+ [dev-dependencies]
+ socket2 = "0.6"
+ # TLS fixtures for the configured-roots tests: rcgen mints a throwaway CA + leaf,
 diff --git a/crates/obscura-net/src/client.rs b/crates/obscura-net/src/client.rs
-index b1a9c22..4c21f96 100644
+index b1a9c22..2ba5f17 100644
 --- a/crates/obscura-net/src/client.rs
 +++ b/crates/obscura-net/src/client.rs
 @@ -625,6 +625,30 @@ pub struct SsrfGuardResolver {
@@ -1001,6 +1012,29 @@ index b1a9c22..4c21f96 100644
              let mut builder = Client::builder()
                  .redirect(Policy::none())
                  .timeout(self.timeout)
+@@ -1204,9 +1234,21 @@ impl ObscuraHttpClient {
+             if std::env::var_os("SSL_CERT_FILE").is_some()
+                 || std::env::var_os("SSL_CERT_DIR").is_some()
+             {
+-                for certificate in configured_root_certificates() {
++                let configured = configured_root_certificates();
++                #[cfg(not(target_os = "wasi"))]
++                for certificate in configured {
+                     builder = builder.add_root_certificate(certificate.clone());
+                 }
++                // reqwest adds roots to the platform's own only on Unix and
++                // Windows, and fails the build elsewhere. On WASI the
++                // platform's roots are webpki's, so name them and add to them.
++                #[cfg(target_os = "wasi")]
++                if !configured.is_empty() {
++                    let built_in = webpki_root_certs::TLS_SERVER_ROOT_CERTS
++                        .iter()
++                        .filter_map(|certificate| reqwest::Certificate::from_der(certificate).ok());
++                    builder = builder.tls_certs_only(built_in.chain(configured.iter().cloned()));
++                }
+             }
+ 
+             if let Some(ref proxy) = self.proxy_url {
 diff --git a/crates/obscura-net/src/lib.rs b/crates/obscura-net/src/lib.rs
 index b280615..bf0292d 100644
 --- a/crates/obscura-net/src/lib.rs
