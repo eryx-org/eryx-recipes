@@ -46,7 +46,9 @@
 #     and an error logged to the console says what it is.
 #   - obscura-fetch.patch: the default settle waits for requests the page
 #     starts late (a dashboard's queries, issued once its code has loaded)
-#     instead of returning a second into the settle; `--dump` with
+#     instead of returning a second into the settle, and `--max-wait N`
+#     raises its 5-second cap for a slow host (`--wait N` is a fixed delay);
+#     `--dump` with
 #     `--screenshot` prints the dump from the same load; and `--dump text`
 #     leaves out <noscript> and <template> content.
 #

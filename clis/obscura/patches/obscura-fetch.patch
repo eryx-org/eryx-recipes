@@ -1,8 +1,38 @@
 diff --git a/crates/obscura-cli/src/main.rs b/crates/obscura-cli/src/main.rs
-index 73ee5ef..0cc05fd 100644
+index 73ee5ef..ff66384 100644
 --- a/crates/obscura-cli/src/main.rs
 +++ b/crates/obscura-cli/src/main.rs
-@@ -1633,6 +1633,11 @@ async fn run_fetch(
+@@ -215,6 +215,12 @@ enum Command {
+         #[arg(long)]
+         wait: Option<u64>,
+ 
++        /// The adaptive settle's cap in seconds, in place of the default 5:
++        /// it still returns as soon as the page is quiescent. For a slow host
++        /// or a heavy app, where a fixed --wait would cost its whole length.
++        #[arg(long, conflicts_with = "wait")]
++        max_wait: Option<u64>,
++
+         #[arg(long, default_value_t = 30, value_parser = clap::value_parser!(u64).range(1..))]
+         timeout: u64,
+ 
+@@ -633,6 +639,7 @@ async fn run_cli() -> anyhow::Result<()> {
+             dump,
+             selector,
+             wait,
++            max_wait,
+             timeout,
+             wait_until,
+             user_agent,
+@@ -684,7 +691,7 @@ async fn run_cli() -> anyhow::Result<()> {
+                     &url,
+                     dump,
+                     selector,
+-                    wait.unwrap_or(5),
++                    wait.or(max_wait).unwrap_or(5),
+                     wait_is_fixed,
+                     timeout,
+                     &wait_until,
+@@ -1633,6 +1640,11 @@ async fn run_fetch(
                      std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
                  );
              }
@@ -14,7 +44,7 @@ index 73ee5ef..0cc05fd 100644
              context.save_storage();
              return Ok(());
          }
-@@ -1645,17 +1650,7 @@ async fn run_fetch(
+@@ -1645,17 +1657,7 @@ async fn run_fetch(
          }
      }
  
@@ -33,7 +63,7 @@ index 73ee5ef..0cc05fd 100644
  
      // Save cookies to disk if storage_dir is configured
      context.save_storage();
-@@ -1663,6 +1658,20 @@ async fn run_fetch(
+@@ -1663,6 +1665,20 @@ async fn run_fetch(
      Ok(())
  }
  
@@ -54,7 +84,7 @@ index 73ee5ef..0cc05fd 100644
  async fn fetch_original_response(
      url_str: &str,
      proxy: Option<String>,
-@@ -2057,10 +2066,12 @@ fn extract_readable_text(dom: &obscura_dom::DomTree, node_id: obscura_dom::NodeI
+@@ -2057,10 +2073,12 @@ fn extract_readable_text(dom: &obscura_dom::DomTree, node_id: obscura_dom::NodeI
  
                  // Boilerplate elements rarely contain content the user wants to
                  // scrape — strip them so `--dump text` returns the article body
@@ -69,6 +99,14 @@ index 73ee5ef..0cc05fd 100644
                  ) {
                      continue;
                  }
+@@ -3176,6 +3194,7 @@ mod tests {
+             file: None,
+             concurrency: std::num::NonZeroUsize::new(1).unwrap(),
+             wait: Some(5),
++            max_wait: None,
+             timeout: 30,
+             wait_until: "load".to_string(),
+             user_agent: None,
 diff --git a/crates/obscura-js/src/ops.rs b/crates/obscura-js/src/ops.rs
 index 8fdfb02..f19395d 100644
 --- a/crates/obscura-js/src/ops.rs

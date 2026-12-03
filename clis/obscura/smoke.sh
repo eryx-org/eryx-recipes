@@ -87,6 +87,10 @@ expect "$(od -An -tx1 -N24 "$WORK/data/page.png" | tr -d ' \n')" "89504e470d0a1a
 # Without --dump it prints nothing (expect matches substrings: bracketed).
 expect "[$(( $("${page[@]}" --screenshot /data/page.png | wc -c) ))]" "[0]"
 
+# --max-wait raises the settle's cap but still returns once the page is
+# quiet: a fixed 60-second wait would be killed here.
+expect "$(timeout 30 "${page[@]}" --max-wait 60 --dump text)" "1-2-3 from script"
+
 # A text dump leaves out what a browser running scripts never shows.
 cat > "$WORK/data/noscript.html" <<'HTML'
 <!doctype html><body><noscript><p>JavaScript is required</p></noscript><p>shown</p></body>
