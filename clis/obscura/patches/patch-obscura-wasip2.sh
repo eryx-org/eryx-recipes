@@ -81,6 +81,14 @@ if [ "$(cat "$SM_DIR/.stamp" 2>/dev/null)" != "$SM_STAMP" ]; then
     if [ "$("$SM_ROOT/tools/bin/cbindgen" --version 2>/dev/null)" != "cbindgen $CBINDGEN_VERSION" ]; then
         cargo install cbindgen --version "$CBINDGEN_VERSION" --locked --root "$SM_ROOT/tools" --quiet
     fi
+    # Its configure step compiles Rust for WASI preview 1, whatever the lane's
+    # own target is.
+    if [ ! -d "$(rustc --print target-libdir --target wasm32-wasip1)" ]; then
+        rustup target add wasm32-wasip1 || {
+            echo "patch-obscura-wasip2: ERROR — SpiderMonkey's build needs Rust's wasm32-wasip1 target (rustup target add wasm32-wasip1)" >&2
+            exit 1
+        }
+    fi
     echo "patch-obscura-wasip2: building SpiderMonkey with ICU for WASI"
     export SM_OBJ="$SM_ROOT/obj"
     host_cc="$(command -v clang || command -v gcc)"
