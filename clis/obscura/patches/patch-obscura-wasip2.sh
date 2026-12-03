@@ -51,6 +51,9 @@
 #     `--dump` with
 #     `--screenshot` prints the dump from the same load; and `--dump text`
 #     leaves out <noscript> and <template> content.
+#   - obscura-mask.patch: `--mask SELECTOR` paints solid boxes over what it
+#     matches in the screenshot, and password and one-time-code inputs,
+#     [data-private] and [data-pages-redact] always.
 #
 # It also replaces the Liberation fonts obscura embeds for screenshots.
 # obscura ships Liberation 1.07.4, which is under the Liberation Fonts
@@ -64,7 +67,8 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 for patch in obscura-wasip2.patch obscura-lock.patch \
     obscura-text.patch obscura-css-color.patch obscura-canvas.patch \
-    obscura-layout.patch obscura-web-api.patch obscura-fetch.patch; do
+    obscura-layout.patch obscura-web-api.patch obscura-fetch.patch \
+    obscura-mask.patch; do
     if git apply --reverse --check "$HERE/$patch" 2>/dev/null; then
         echo "patch-obscura-wasip2: $patch is already applied"
     else

@@ -113,6 +113,33 @@ expect "[$("${cached[@]}" "$probe")]" "[$want]"
 # quiet: a fixed 60-second wait would be killed here.
 expect "$(timeout 30 "${page[@]}" --max-wait 60 --dump text)" "1-2-3 from script"
 
+# Masks: password inputs and [data-private] always, and what --mask
+# matches, come out as solid boxes: the same PNG, byte for byte, as a page
+# that draws those boxes itself. A --mask that matches nothing writes none.
+cat > "$WORK/data/mask.html" <<'HTML'
+<!doctype html><body style="margin:0;background:#fff">
+<input type="password" value="hunter2" style="position:absolute;left:0;top:0;width:100px;height:20px;box-sizing:border-box">
+<div data-private style="position:absolute;left:0;top:40px;width:100px;height:20px;background:#0f0"></div>
+<p class="secret" style="position:absolute;left:0;top:80px;margin:0;width:100px;height:20px;background:#00f"></p>
+<p style="position:absolute;left:0;top:120px;margin:0;width:100px;height:20px;background:#00f"></p>
+</body>
+HTML
+cat > "$WORK/data/masked.html" <<'HTML'
+<!doctype html><body style="margin:0;background:#fff">
+<div style="position:absolute;left:0;top:0;width:100px;height:20px;background:#123456"></div>
+<div style="position:absolute;left:0;top:40px;width:100px;height:20px;background:#123456"></div>
+<div style="position:absolute;left:0;top:80px;width:100px;height:20px;background:#123456"></div>
+<p style="position:absolute;left:0;top:120px;margin:0;width:100px;height:20px;background:#00f"></p>
+</body>
+HTML
+shoot=(wasmtime run --dir "$WORK/data::/data" "$OUT/component.wasm" fetch --quiet)
+"${shoot[@]}" file:///data/mask.html --screenshot /data/mask.png --mask .secret --mask-color '#123456'
+"${shoot[@]}" file:///data/masked.html --screenshot /data/masked.png
+expect "$(cmp "$WORK/data/mask.png" "$WORK/data/masked.png" && echo same)" "same"
+rm -f "$WORK/data/unmatched.png"
+expect_status 1 "${shoot[@]}" file:///data/mask.html --screenshot /data/unmatched.png --mask .absent
+expect "$([ -e "$WORK/data/unmatched.png" ] || echo none)" "none"
+
 # A text dump leaves out what a browser running scripts never shows.
 cat > "$WORK/data/noscript.html" <<'HTML'
 <!doctype html><body><noscript><p>JavaScript is required</p></noscript><p>shown</p></body>
