@@ -41,8 +41,9 @@ static COMPLETED: Condvar = Condvar::new();
 
 // Every thread is a fiber in the host, which allows a store 64 (wasmtime's
 // default) and fails the command, not the spawn, past that. pnpm's own
-// threads take up to about 35 (see the tokio cap in patch-pnpm-wasip3.sh),
-// so this pool stays inside the rest.
+// threads take up to about 35 (see the tokio cap in patch-pnpm-wasip3.sh;
+// `available_parallelism` is 1 here, so tokio has one worker and rayon its
+// minimum of four), so this pool stays inside the rest.
 // ponytail: fixed pool; a request waiting for its response's head, or a
 // body read waiting for bytes, holds a worker, and the rest queue. That
 // covers the patch's network concurrency of 8 with room for body reads.
@@ -86,7 +87,10 @@ static AGENT: LazyLock<ureq::Agent> = LazyLock::new(|| {
                 _ => None,
             })
             .collect();
-        tls = tls.root_certs(ureq::tls::RootCerts::new_with_certs(&certs));
+        // A file with no certificates in it would trust nothing at all.
+        if !certs.is_empty() {
+            tls = tls.root_certs(ureq::tls::RootCerts::new_with_certs(&certs));
+        }
     }
     ureq::Agent::config_builder()
         .http_status_as_error(false)

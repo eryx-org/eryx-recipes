@@ -64,7 +64,7 @@ wasi_sdk_threads_version = "wasi-sdk-34"
 # `[build] threads` manifest for wasm32-wasip3 with cooperative threads
 # (pnpm).
 # TODO(#102): #1299's branch until it merges; move to main's commit then.
-eryx_rev = "e9acf0bfb7c5cabbddc8ea43f9491708f890af87"
+eryx_rev = "7ddb65ced7c154762fe1f529c87b45ef2c4c97cf"
 # The eryx commit coreutils' recipe (clis/coreutils.toml and its uucore patch)
 # is fetched from: eryx keeps building it for its embedded coreutils, and we
 # publish the same build. `mise run bump-coreutils` moves it.

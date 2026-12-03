@@ -16,9 +16,11 @@ unsafe fn bytes<'path>(pointer: *const u8, length: usize) -> &'path [u8] {
     unsafe { std::slice::from_raw_parts(pointer, length) }
 }
 
-unsafe fn path<'path>(pointer: *const u8, length: usize) -> &'path Path {
-    // SAFETY: as in `bytes`; the wrapper built it from an `OsStr`.
-    Path::new(unsafe { std::str::from_utf8_unchecked(bytes(pointer, length)) })
+/// The path, or `EILSEQ`: a WASI path is a string, so one that isn't UTF-8
+/// names nothing.
+unsafe fn path<'path>(pointer: *const u8, length: usize) -> Result<&'path Path, i32> {
+    // SAFETY: as in `bytes`.
+    std::str::from_utf8(unsafe { bytes(pointer, length) }).map(Path::new).map_err(|_| libc::EILSEQ)
 }
 
 fn errno(error: &io::Error) -> i32 {
@@ -104,7 +106,11 @@ pub unsafe fn check_owner(_descriptor: i32) -> i32 {
 
 pub unsafe fn path_access_executable(path: *const u8, length: usize) -> i32 {
     // SAFETY: forwarded from the caller.
-    if unsafe { self::path(path, length) }.exists() { 0 } else { ENOENT }
+    match unsafe { self::path(path, length) } {
+        Ok(path) if path.exists() => 0,
+        Ok(_) => ENOENT,
+        Err(errno) => errno,
+    }
 }
 
 pub unsafe fn fchmod(_descriptor: i32, _mode: u32) -> i32 {
@@ -130,7 +136,11 @@ pub unsafe fn fmode(descriptor: i32, output: *mut u32) -> i32 {
 
 pub unsafe fn lmode(path: *const u8, length: usize, output: *mut u32) -> i32 {
     // SAFETY: forwarded from the caller.
-    match fs::symlink_metadata(unsafe { self::path(path, length) }) {
+    let path = match unsafe { self::path(path, length) } {
+        Ok(path) => path,
+        Err(errno) => return errno,
+    };
+    match fs::symlink_metadata(path) {
         Ok(metadata) => {
             // SAFETY: the caller passes a live, writable `u32`.
             unsafe { *output = mode(&metadata) };
@@ -150,7 +160,11 @@ pub unsafe fn uid() -> u32 {
 
 pub unsafe fn secure_directory(path: *const u8, length: usize) -> i32 {
     // SAFETY: forwarded from the caller.
-    match fs::create_dir_all(unsafe { self::path(path, length) }) {
+    let path = match unsafe { self::path(path, length) } {
+        Ok(path) => path,
+        Err(errno) => return errno,
+    };
+    match fs::create_dir_all(path) {
         Ok(()) => 0,
         Err(error) => errno(&error),
     }

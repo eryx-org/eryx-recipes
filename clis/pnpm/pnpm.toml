@@ -25,6 +25,8 @@
 #     and the sandbox no Node.js. Install with `--ignore-scripts`.
 #   - `pnpm publish` and anything else that uploads: the shim only fetches.
 #   - prompts: nothing answers them.
+#   - file modes: WASI has none, so nothing is made executable (a package's
+#     `bin` scripts included) and every file reads as 0644.
 # A sandbox's filesystem may have no symlinks or hard links; then set
 # `nodeLinker: hoisted` and `packageImportMethod: copy` in pnpm-workspace.yaml
 # (pnpm 12 doesn't read them from .npmrc).
