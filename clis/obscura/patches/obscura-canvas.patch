@@ -1,5 +1,5 @@
 diff --git a/crates/obscura-js/js/bootstrap.js b/crates/obscura-js/js/bootstrap.js
-index d436116..41ad1f8 100644
+index d436116..c5d04da 100644
 --- a/crates/obscura-js/js/bootstrap.js
 +++ b/crates/obscura-js/js/bootstrap.js
 @@ -17555,6 +17555,353 @@ class _Canvas2D {
@@ -125,7 +125,7 @@ index d436116..41ad1f8 100644
 +    const angle = Math.acos(Math.max(-1, Math.min(1, (ax * bx + ay * by) / (la * lb))));
 +    const reach = radius / Math.tan(angle / 2);
 +    const t1 = [x1 + ax / la * reach, y1 + ay / la * reach], t2 = [x1 + bx / lb * reach, y1 + by / lb * reach];
-+    const side = cross < 0 ? 1 : -1;
++    const side = cross < 0 ? -1 : 1;
 +    const cx = t1[0] + side * (-ay / la) * radius, cy = t1[1] + side * (ax / la) * radius;
 +    this.lineTo(t1[0], t1[1]);
 +    this.arc(cx, cy, radius, Math.atan2(t1[1] - cy, t1[0] - cx), Math.atan2(t2[1] - cy, t2[0] - cx), cross > 0);
@@ -357,13 +357,13 @@ index d436116..41ad1f8 100644
  const _canvasHas = WeakSet.prototype.has.bind(_canvasInstances);
  const _canvasAdd = WeakSet.prototype.add.bind(_canvasInstances);
 diff --git a/crates/obscura-js/src/ops.rs b/crates/obscura-js/src/ops.rs
-index 202e367..0e9f036 100644
+index 202e367..8fdfb02 100644
 --- a/crates/obscura-js/src/ops.rs
 +++ b/crates/obscura-js/src/ops.rs
-@@ -8930,6 +8930,162 @@ fn op_canvas_register_surface(
- /// Report one coalesced Canvas2D paint at the JavaScript task boundary. Pixel
- /// bytes are already live through the retained backing store, so damage wakes
- /// screencast/readiness without throwing away otherwise-valid layout.
+@@ -8927,6 +8927,162 @@ fn op_canvas_register_surface(
+     true
+ }
+ 
 +/// A canvas path from its script form: a flat array of segment codes and
 +/// coordinates (see `_c2dSegmentLength` in bootstrap.js).
 +#[cfg(feature = "render")]
@@ -520,9 +520,9 @@ index 202e367..0e9f036 100644
 +    .to_string()
 +}
 +
- #[cfg(feature = "render")]
- #[op2(fast)]
- fn op_canvas_paint_damage(state: &OpState, nid: u32, frame_id: u32) -> bool {
+ /// Report one coalesced Canvas2D paint at the JavaScript task boundary. Pixel
+ /// bytes are already live through the retained backing store, so damage wakes
+ /// screencast/readiness without throwing away otherwise-valid layout.
 @@ -9143,6 +9299,8 @@ pub fn build_extension() -> Extension {
          ops.push(op_set_dynamic_fonts());
          ops.push(op_canvas_register_surface());
@@ -534,10 +534,10 @@ index 202e367..0e9f036 100644
          ops.push(op_layout_geometry());
 diff --git a/crates/obscura-render/src/canvas2d.rs b/crates/obscura-render/src/canvas2d.rs
 new file mode 100644
-index 0000000..4ef5de4
+index 0000000..e9f8b88
 --- /dev/null
 +++ b/crates/obscura-render/src/canvas2d.rs
-@@ -0,0 +1,589 @@
+@@ -0,0 +1,591 @@
 +//! Canvas 2D drawing, rasterized with tiny-skia.
 +//!
 +//! The script side of `CanvasRenderingContext2D` keeps the drawing state and
@@ -941,7 +941,9 @@ index 0000000..4ef5de4
 +    let (Some(path), width) = text_outline(&font, scale, text) else { return };
 +    // A text wider than `maxWidth` is condensed to fit it.
 +    let squeeze = match max_width {
-+        Some(max) if max > 0.0 && width > max => max / width,
++        // No room at all draws nothing.
++        Some(max) if max <= 0.0 => return,
++        Some(max) if width > max => max / width,
 +        _ => 1.0,
 +    };
 +    let width = width * squeeze;

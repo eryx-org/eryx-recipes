@@ -1,5 +1,5 @@
 diff --git a/crates/obscura-js/js/bootstrap.js b/crates/obscura-js/js/bootstrap.js
-index 41ad1f8..c28ba5a 100644
+index c5d04da..5a280ce 100644
 --- a/crates/obscura-js/js/bootstrap.js
 +++ b/crates/obscura-js/js/bootstrap.js
 @@ -227,6 +227,16 @@ const _functionToString = {
@@ -48,7 +48,7 @@ index 41ad1f8..c28ba5a 100644
 +      const pairs = typeof init[Symbol.iterator]==="function"
 +        ? Array.from(init, (pair) => { const entry = Array.from(pair); if (entry.length !== 2) throw new TypeError("Failed to construct 'Headers': Invalid value"); return entry; })
 +        : Object.entries(init);
-+      for(const[k,v]of pairs) { const name=String(k).toLowerCase(); this._h[name] = name in this._h ? this._h[name]+", "+String(v) : String(v); }
++      for(const[k,v]of pairs) { const name=String(k).toLowerCase(); this._h[name] = Object.hasOwn(this._h, name) ? this._h[name]+", "+String(v) : String(v); }
 +    } } }
      get(n) { return this._h[n.toLowerCase()]??null; }
      set(n,v) { n=String(n).toLowerCase(); v=String(v); if(!_requestHeaderGuards.has(this)||!_isForbiddenRequestHeader(n,v)) this._h[n]=v; }

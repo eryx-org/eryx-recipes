@@ -44,6 +44,15 @@ expect "$("${page[@]}" --eval '(() => {
   const at = (px, py) => Array.from(x.getImageData(px, py, 1, 1).data).join(",");
   return [at(15, 15), at(25, 15), at(5, 5), x.measureText("wide text").width > x.measureText("w").width].join(" ");
 })()')" "255,0,0,255 0,0,0,0 0,0,0,0 true"
+# A corner rounded with arcTo is cut off outside the arc and filled inside it.
+expect "$("${page[@]}" --eval '(() => {
+  const c = document.createElement("canvas"); c.width = 40; c.height = 40;
+  const x = c.getContext("2d");
+  x.moveTo(0, 0); x.arcTo(20, 0, 20, 20, 10); x.lineTo(20, 20); x.lineTo(0, 20); x.closePath();
+  x.fillStyle = "#0000ff"; x.fill();
+  const at = (px, py) => Array.from(x.getImageData(px, py, 1, 1).data).join(",");
+  return [at(19, 1), at(16, 3), at(5, 15)].join(" ");
+})()')" "0,0,0,0 0,0,255,255 0,0,255,255"
 
 # Headers takes a list of pairs.
 expect "$("${page[@]}" --eval 'new Headers([["X-A", "1"], ["x-b", "2"]]).get("x-a") + new Headers([["X-A", "1"], ["x-b", "2"]]).get("X-B")')" "12"
