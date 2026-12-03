@@ -643,19 +643,6 @@ index 3193764..d436116 100644
      return value; // transferable, not copyable
    }
    if (value instanceof Date) return new Date(value.getTime());
-diff --git a/crates/obscura-js/js/indexed_db.js b/crates/obscura-js/js/indexed_db.js
-index 37c3e9d..145258d 100644
---- a/crates/obscura-js/js/indexed_db.js
-+++ b/crates/obscura-js/js/indexed_db.js
-@@ -250,7 +250,7 @@ function _idbValidatePath(path) {
-     return path.map(_idbValidatePath);
-   }
-   path = String(path);
--  if (path && !path.split('.').every(name => /^[$_\p{ID_Start}][$\u200c\u200d\p{ID_Continue}]*$/u.test(name))) throw _idbError('SyntaxError');
-+  if (path && !path.split('.').every(name => /^[$_A-Za-z\u0080-\u{10ffff}][$\w\u0080-\u{10ffff}]*$/u.test(name))) throw _idbError('SyntaxError');
-   return path;
- }
- 
 diff --git a/crates/obscura-js/src/cdp_watchdog.rs b/crates/obscura-js/src/cdp_watchdog.rs
 index 77022ae..46e577f 100644
 --- a/crates/obscura-js/src/cdp_watchdog.rs

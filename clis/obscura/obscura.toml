@@ -11,9 +11,6 @@
 # rest). What that costs:
 #   - Scripts are interpreted, so script-heavy pages are several times slower
 #     than on V8 without its JIT.
-#   - The engine is built without ICU: no `Intl`, no `String.prototype.
-#     normalize`, and no \p{...} in regular expressions, which is a syntax
-#     error in the script using it. Pages that need those don't load fully.
 #   - No `WebAssembly` for pages, and no SharedArrayBuffer.
 #   - Nothing can interrupt a running script from inside the guest: obscura's
 #     timeouts cover network waits, and the host bounds the run.

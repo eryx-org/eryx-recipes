@@ -25,9 +25,11 @@ pub use ops::*;
 pub use runtime::*;
 pub use url::Url as ModuleSpecifier;
 
-// SpiderMonkey's wasi build links encoding_rs's C API.
+// SpiderMonkey's wasi build links encoding_rs's C API, and ICU4X's for
+// Intl.Segmenter and calendars.
 use encoding_c as _;
 use encoding_c_mem as _;
+use icu_capi as _;
 
 /// Gecko installs its Rust panic hook here; this embedding has none.
 #[no_mangle]

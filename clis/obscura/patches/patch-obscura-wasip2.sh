@@ -10,8 +10,8 @@
 #     the same name implementing the part of deno_core's and rusty_v8's API
 #     that obscura uses, over SpiderMonkey. obscura's own sources then build
 #     against it nearly unchanged (see that crate's docs for what differs).
-#   - The engine is StarlingMonkey's prebuilt SpiderMonkey for WASI, a static
-#     library, downloaded here at a pinned commit and checksum.
+#   - The engine is SpiderMonkey built from source for WASI, with ICU, at
+#     the commit StarlingMonkey builds its own from (below).
 #
 # obscura-wasip2.patch is everything else, in obscura's own tree:
 #   - obscura-js depends on that crate, and its build script writes the
@@ -25,8 +25,6 @@
 #     instead of on tokio's blocking pool, PBKDF2 runs in place, the CLI runs
 #     on the main thread, the watchdogs don't start, and `scrape` and
 #     `serve --workers` (both run child processes) report that they can't.
-#   - One regular expression uses \p{ID_Start}, which the engine, built
-#     without ICU, doesn't have.
 # obscura-lock.patch is Cargo.lock after those dependency changes.
 #
 # It also replaces the Liberation fonts obscura embeds for screenshots.
@@ -52,27 +50,91 @@ done
 rm -rf vendor/deno_core
 cp -r "$HERE/../shims/deno_core" vendor/deno_core
 
-# StarlingMonkey's SpiderMonkey build for WASI, where the stand-in's build
-# script looks for it. The tag is the commit of bytecodealliance/firefox it
-# was built from (StarlingMonkey's cmake/spidermonkey.cmake, SM_TAG).
-SM_TAG=bb93a54a5cfce0401bade5dd3fa2b6e27e9bc63b
-SM_SHA256=ed0096fcfd2b930c8f30384700017d46b7eed18e1aa7264eae1bc76ee1a52bfb
-SM_URL="https://github.com/bytecodealliance/StarlingMonkey/releases/download/libspidermonkey_$SM_TAG/spidermonkey-static-release.tar.gz"
+# SpiderMonkey, built from source for WASI, where the stand-in's build script
+# looks for it (./spidermonkey: include/ and libspidermonkey.a).
+#
+# StarlingMonkey publishes a prebuilt one, but without the Intl API, and a
+# page with no `Intl`, no `String.prototype.normalize` and no `\p{...}` in
+# regular expressions mostly doesn't load. So this builds the same source,
+# the Bytecode Alliance's Firefox fork at StarlingMonkey's pin, with
+# spidermonkey.mozconfig: StarlingMonkey's configuration with ICU on.
+#
+# The checkout (about 5 GB), the object directory and cbindgen live beside
+# the obscura source, not in it, so cargo never walks them.
+SM_COMMIT=bb93a54a5cfce0401bade5dd3fa2b6e27e9bc63b
+SM_REPO=https://github.com/bytecodealliance/firefox.git
+CBINDGEN_VERSION=0.29.2
 SM_DIR=spidermonkey
-if [ "$(cat "$SM_DIR/.sha256" 2>/dev/null)" != "$SM_SHA256" ]; then
-    rm -rf "$SM_DIR"
-    mkdir -p "$SM_DIR"
-    curl -fsSL --retry 3 -o "$SM_DIR/spidermonkey.tar.gz" "$SM_URL"
-    echo "$SM_SHA256  $SM_DIR/spidermonkey.tar.gz" | sha256sum -c - >/dev/null || {
-        echo "patch-obscura-wasip2: ERROR — SpiderMonkey archive checksum mismatch" >&2
+SM_ROOT="$(dirname "$PWD")/obscura-spidermonkey"
+: "${WASI_SDK_PATH:?patch-obscura-wasip2: WASI_SDK_PATH is not set (mise run ensure-wasi-sdk)}"
+SM_STAMP="$SM_COMMIT $(sha256sum "$HERE/spidermonkey.mozconfig" | cut -d' ' -f1) $(basename "$WASI_SDK_PATH") cbindgen-$CBINDGEN_VERSION"
+if [ "$(cat "$SM_DIR/.stamp" 2>/dev/null)" != "$SM_STAMP" ]; then
+    mkdir -p "$SM_ROOT"
+    if [ "$(git -C "$SM_ROOT/src" rev-parse HEAD 2>/dev/null)" != "$SM_COMMIT" ]; then
+        echo "patch-obscura-wasip2: fetching SpiderMonkey's source ($SM_COMMIT)"
+        rm -rf "$SM_ROOT/src"
+        git init -q "$SM_ROOT/src"
+        git -C "$SM_ROOT/src" fetch -q --depth 1 "$SM_REPO" "$SM_COMMIT"
+        git -C "$SM_ROOT/src" checkout -q FETCH_HEAD
+    fi
+    # The build needs a newer cbindgen than a host usually has.
+    if [ "$("$SM_ROOT/tools/bin/cbindgen" --version 2>/dev/null)" != "cbindgen $CBINDGEN_VERSION" ]; then
+        cargo install cbindgen --version "$CBINDGEN_VERSION" --locked --root "$SM_ROOT/tools" --quiet
+    fi
+    echo "patch-obscura-wasip2: building SpiderMonkey with ICU for WASI"
+    export SM_OBJ="$SM_ROOT/obj"
+    host_cc="$(command -v clang || command -v gcc)"
+    host_cxx="$(command -v clang++ || command -v g++)"
+    (
+        cd "$SM_ROOT/src"
+        env CC="$WASI_SDK_PATH/bin/clang" CXX="$WASI_SDK_PATH/bin/clang++" AR="$WASI_SDK_PATH/bin/llvm-ar" \
+            HOST_CC="$host_cc" HOST_CXX="$host_cxx" CBINDGEN="$SM_ROOT/tools/bin/cbindgen" \
+            MOZCONFIG="$HERE/spidermonkey.mozconfig" MOZBUILD_STATE_PATH="$SM_ROOT/mozbuild" \
+            MACH_BUILD_PYTHON_NATIVE_PACKAGE_SOURCE=none \
+            python3 mach --no-interactive build > "$SM_ROOT/build.log" 2>&1
+    ) || {
+        tail -n 40 "$SM_ROOT/build.log" >&2
+        echo "patch-obscura-wasip2: ERROR — SpiderMonkey's build failed (the log is $SM_ROOT/build.log)" >&2
         exit 1
     }
-    tar -xzf "$SM_DIR/spidermonkey.tar.gz" -C "$SM_DIR" --strip-components=1
-    rm "$SM_DIR/spidermonkey.tar.gz"
-    echo "$SM_SHA256" > "$SM_DIR/.sha256"
-    echo "patch-obscura-wasip2: fetched SpiderMonkey ($SM_TAG)"
+    # One library: the engine, and the objects it needs that its own archive
+    # leaves out (StarlingMonkey's list, cmake/spidermonkey.cmake).
+    rm -rf "$SM_DIR"
+    mkdir -p "$SM_DIR"
+    cp "$SM_OBJ/js/src/build/libjs_static.a" "$SM_DIR/libspidermonkey.a"
+    (
+        cd "$SM_OBJ"
+        "$WASI_SDK_PATH/bin/llvm-ar" q "$OLDPWD/$SM_DIR/libspidermonkey.a" \
+            memory/build/Unified_cpp_memory_build0.o \
+            memory/mozalloc/Unified_cpp_memory_mozalloc0.o \
+            mfbt/Unified_cpp_mfbt0.o \
+            mfbt/Unified_cpp_mfbt1.o \
+            mozglue/misc/AutoProfilerLabel.o \
+            mozglue/misc/ConditionVariable_noop.o \
+            mozglue/misc/Debug.o \
+            mozglue/misc/Decimal.o \
+            mozglue/misc/MmapFaultHandler.o \
+            mozglue/misc/Mutex_noop.o \
+            mozglue/misc/Now.o \
+            mozglue/misc/Printf.o \
+            mozglue/misc/SIMD.o \
+            mozglue/misc/StackWalk.o \
+            mozglue/misc/TimeStamp.o \
+            mozglue/misc/TimeStamp_posix.o \
+            mozglue/misc/Uptime.o \
+            mozglue/static/lz4.o \
+            mozglue/static/lz4frame.o \
+            mozglue/static/lz4hc.o \
+            mozglue/static/xxhash.o \
+            third_party/fmt/Unified_cpp_third_party_fmt0.o
+    )
+    cp -rL "$SM_OBJ/dist/include" "$SM_DIR/include"
+    # The build's configuration, which the shim is compiled with.
+    cp -L "$SM_OBJ/js/src/js-confdefs.h" "$SM_DIR/include/js-confdefs.h"
+    echo "$SM_STAMP" > "$SM_DIR/.stamp"
+    echo "patch-obscura-wasip2: built SpiderMonkey ($SM_COMMIT)"
 fi
-[ -f "$SM_DIR/libspidermonkey.a" ] || { echo "patch-obscura-wasip2: ERROR — no libspidermonkey.a in the archive" >&2; exit 1; }
+[ -f "$SM_DIR/libspidermonkey.a" ] || { echo "patch-obscura-wasip2: ERROR — no libspidermonkey.a" >&2; exit 1; }
 
 # Liberation 2.1.5 (OFL-1.1) over the embedded Liberation 1.07.4 (GPL-2.0
 # with a font exception), under the file names obscura-render embeds.

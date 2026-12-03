@@ -1,8 +1,8 @@
 //! Compiles shim.cpp against SpiderMonkey's headers and links the engine.
 //!
-//! The engine is an unpacked StarlingMonkey `spidermonkey-static` archive
-//! (`include/` and `libspidermonkey.a`): `SPIDERMONKEY_DIR`, or `spidermonkey`
-//! at the workspace root, where the recipe's patch script puts it.
+//! The engine is a directory holding SpiderMonkey's `include/` and
+//! `libspidermonkey.a`: `SPIDERMONKEY_DIR`, or `spidermonkey` at the
+//! workspace root, where the recipe's patch script builds it.
 //! `WASI_SDK_PATH` is the WASI SDK whose clang++ and libc++ build the shim.
 //! With no engine there, nothing is compiled, which is enough for
 //! `cargo check`.

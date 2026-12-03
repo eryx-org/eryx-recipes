@@ -12,14 +12,24 @@ name = "SpiderMonkey"
 version = "Firefox 147 (bytecodealliance/firefox bb93a54a)"
 license = "MPL-2.0"
 url = "https://github.com/bytecodealliance/firefox/tree/bb93a54a5cfce0401bade5dd3fa2b6e27e9bc63b/js/src"
-# The JavaScript engine, statically linked, unmodified: StarlingMonkey's
-# prebuilt libspidermonkey.a for WASI (its release libspidermonkey_bb93a54a...,
-# pinned by checksum in patches/patch-obscura-wasip2.sh), built from that
-# commit of the Bytecode Alliance's Firefox fork. The library also carries the
-# third-party code SpiderMonkey bundles (zlib, fdlibm, double-conversion, lz4,
-# xxHash, {fmt}, ICU4X data), which that tree's toolkit/content/license.html
-# lists; only the MPL's own text is copied here.
+# The JavaScript engine, statically linked, unmodified: built by
+# patches/patch-obscura-wasip2.sh from that commit of the Bytecode Alliance's
+# Firefox fork (the one StarlingMonkey builds its own from), with the Intl
+# API. The library also carries the third-party code SpiderMonkey bundles
+# (zlib, fdlibm, double-conversion, lz4, xxHash, {fmt}), which that tree's
+# toolkit/content/license.html lists; only the MPL's own text is copied here.
+# ICU is its own entry below.
 files = ["clis/obscura/licenses/spidermonkey-LICENSE"]
+
+[[component]]
+name = "ICU"
+version = "78.1 (as vendored in bytecodealliance/firefox bb93a54a)"
+license = "Unicode-3.0"
+url = "https://github.com/unicode-org/icu/tree/release-78.1"
+# International Components for Unicode and its data, which SpiderMonkey's
+# Intl API, String.prototype.normalize and \p{...} are built on. Compiled
+# from the copy in the Firefox tree (intl/icu) into libspidermonkey.a.
+files = ["clis/obscura/licenses/icu-LICENSE"]
 
 [[component]]
 name = "LLVM libc++ and libc++abi (WASI SDK)"

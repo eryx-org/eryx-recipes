@@ -1069,7 +1069,7 @@ impl V8 {
 }
 
 pub mod icu {
-    /// The engine is built without Intl, so there is no locale to set.
+    /// Accepted and ignored: the engine keeps its default locale.
     pub fn set_default_locale(_locale: &str) {}
 }
 

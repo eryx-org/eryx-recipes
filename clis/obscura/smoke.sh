@@ -30,6 +30,9 @@ expect "$text" "module ran, shared ran 1 time(s)"
 expect "$("${page[@]}" --eval 'document.title + "/" + typeof fetch')" "scripted/function"
 expect "$("${page[@]}" --dump html)" '<p id="p">1-2-3 from script</p>'
 
+# The engine has ICU: Intl, normalize and Unicode property escapes.
+expect "$("${page[@]}" --eval 'new Intl.NumberFormat("de-DE").format(1234.5) + "/" + "e\u0301".normalize("NFC").length + "/" + /^\p{L}+$/u.test("été")')" "1.234,5/1/true"
+
 # The response as it came, to stdout.
 expect "$("${page[@]}" --dump original)" '<p id="p">from markup</p>'
 

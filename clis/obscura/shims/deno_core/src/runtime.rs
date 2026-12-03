@@ -383,14 +383,18 @@ impl Shared {
     /// Runs the timers that are due. True when any ran.
     fn run_timers(&self) -> Result<bool, CoreError> {
         let mut progressed = false;
+        // Only the timers that exist now: one a callback sets, even for no
+        // delay, waits for the next pass, or a timer that re-arms itself
+        // would keep this loop from ever returning.
+        let newest = self.next_timer.get();
+        let now = Instant::now();
         loop {
-            let now = Instant::now();
             let due = {
                 let mut timers = self.timers.borrow_mut();
                 let next = timers
                     .iter()
                     .enumerate()
-                    .filter(|(_, timer)| timer.deadline <= now)
+                    .filter(|(_, timer)| timer.deadline <= now && timer.id <= newest)
                     .min_by_key(|(_, timer)| (timer.deadline, timer.id))
                     .map(|(index, _)| index);
                 let Some(index) = next else { break };
@@ -943,7 +947,11 @@ impl JsRuntime {
                 return Poll::Ready(Err(error));
             }
             if progressed {
-                continue;
+                // One pass a poll: the caller gets control back between
+                // passes, to stop a page that never goes idle when its time
+                // is up.
+                cx.waker().wake_by_ref();
+                return Poll::Pending;
             }
 
             // Idle for now: wake for the next refed timer, if nothing else will.
