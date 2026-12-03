@@ -1,8 +1,8 @@
 diff --git a/crates/obscura-js/js/bootstrap.js b/crates/obscura-js/js/bootstrap.js
-index d436116..c5d04da 100644
+index d436116..e4efe8a 100644
 --- a/crates/obscura-js/js/bootstrap.js
 +++ b/crates/obscura-js/js/bootstrap.js
-@@ -17555,6 +17555,353 @@ class _Canvas2D {
+@@ -17555,6 +17555,355 @@ class _Canvas2D {
    getContextAttributes() { return { alpha: true, desynchronized: false, colorSpace: "srgb", willReadFrequently: false }; }
  }
  
@@ -179,7 +179,8 @@ index d436116..c5d04da 100644
 +      cx = /[QT]/.test(previous) ? 2 * x - cx : x; cy = /[QT]/.test(previous) ? 2 * y - cy : y;
 +      x = number() + dx; y = number() + dy; path.quadraticCurveTo(cx, cy, x, y);
 +    } else if (kind === 'A') { i += 5; x = number() + dx; y = number() + dy; path.lineTo(x, y); }
-+    else if (kind === 'Z') { path.closePath(); x = sx; y = sy; }
++    // Nothing may follow a close but another command.
++    else if (kind === 'Z') { path.closePath(); x = sx; y = sy; command = ''; }
 +    else break;
 +    previous = kind;
 +  }
@@ -197,7 +198,8 @@ index d436116..c5d04da 100644
 +    const m = transform && typeof transform === 'object'
 +      ? [transform.a ?? 1, transform.b ?? 0, transform.c ?? 0, transform.d ?? 1, transform.e ?? 0, transform.f ?? 0] : null;
 +    const path = _c2dPathOf.get(this);
-+    for (const value of m ? _c2dTransformed(from.d, m) : from.d) path.d.push(value);
++    // A copy: a path may be added to itself.
++    for (const value of m ? _c2dTransformed(from.d, m) : from.d.slice()) path.d.push(value);
 +    if (from.has) { path.has = true; path.last = m ? _c2dPoint(m, from.last[0], from.last[1]) : from.last; }
 +  }
 +};

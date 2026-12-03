@@ -30,16 +30,18 @@
 # The rest fix what obscura gets wrong on any engine, in the order they
 # apply (each is a candidate to send upstream):
 #   - obscura-text.patch: a button is as wide as its label in the font it is
-#     drawn in, plus its inner boxes' padding; and a glyph drawn at a
-#     fractional x keeps its right edge (swash cuts it off).
+#     drawn in, plus its inner boxes' padding; a glyph drawn at a fractional
+#     x keeps its right edge (swash cuts it off); and web fonts declared by
+#     rules a script inserted (CSS-in-JS) are loaded.
 #   - obscura-css-color.patch: relative colours, `rgb(from ...)` and
 #     `hsl(from ...)`, with calc() in the channels.
 #   - obscura-canvas.patch: the 2D canvas draws with tiny-skia: paths,
 #     Path2D, clip(), transforms, and text that is measured and drawn in a
 #     real font. Upstream's is a placeholder.
 #   - obscura-layout.patch: `height: 100%` resolves under a stretched item of
-#     a row flex container; only list items that are blocks get a marker; a
-#     box-shadow's blur fades for opaque colours too.
+#     a row flex container; a full-span subgrid takes its parent's fixed
+#     columns (a data grid's rows); only list items that are blocks get a
+#     marker; a box-shadow's blur fades for opaque colours too.
 #   - obscura-web-api.patch: `new Headers([[name, value]])` takes the pairs,
 #     and an error logged to the console says what it is.
 #

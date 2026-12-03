@@ -1,5 +1,5 @@
 diff --git a/crates/obscura-js/js/bootstrap.js b/crates/obscura-js/js/bootstrap.js
-index c5d04da..5a280ce 100644
+index e4efe8a..4830451 100644
 --- a/crates/obscura-js/js/bootstrap.js
 +++ b/crates/obscura-js/js/bootstrap.js
 @@ -227,6 +227,16 @@ const _functionToString = {

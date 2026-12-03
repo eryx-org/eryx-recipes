@@ -1,5 +1,5 @@
 diff --git a/crates/obscura-render/src/dom.rs b/crates/obscura-render/src/dom.rs
-index 7508946..6375882 100644
+index 7508946..999539d 100644
 --- a/crates/obscura-render/src/dom.rs
 +++ b/crates/obscura-render/src/dom.rs
 @@ -5583,12 +5583,20 @@ fn layout_dom_once(
@@ -27,8 +27,75 @@ index 7508946..6375882 100644
                                  })
                      });
              let reused_computed_style = fresh_styles
+@@ -8771,6 +8779,57 @@ fn fixed_grid_tracks(widths: &[f32]) -> Vec<taffy::GridTemplateComponent<String>
+         .collect()
+ }
+ 
++/// Give a full-span column subgrid its parent's columns when those don't
++/// depend on content (lengths, percentages, `fr`): the item is as wide as the
++/// parent's tracks together, so the same track list resolves to the same
++/// columns in it. Data grids lay out each row this way under fixed columns.
++/// Content-sized parents are `apply_full_span_column_subgrids`'s.
++// ponytail: the subgrid's own padding and border aren't taken off its edge
++// tracks, and a subgrid nested in a subgrid isn't followed. Add both if a
++// page needs them.
++fn apply_definite_column_subgrids(
++    tree: &DomTree,
++    taffy_tree: &mut TaffyTree<usize>,
++    taffy_by_dom: &HashMap<NodeId, taffy::NodeId>,
++    styles: &HashMap<NodeId, crate::LayoutStyle>,
++) -> bool {
++    let mut changed = false;
++    for (&dom, style) in styles {
++        let definite = style.display == crate::Display::Grid
++            && !style.grid_template_columns_subgrid
++            && !style.grid_template_columns.is_empty()
++            && style.grid_template_columns.iter().all(|track| {
++                matches!(
++                    track,
++                    taffy::GridTemplateComponent::Single(size)
++                        if !size.min.is_intrinsic() && !size.max.is_intrinsic()
++                )
++            });
++        if !definite {
++            continue;
++        }
++        let Some(parent) = taffy_by_dom.get(&dom).and_then(|node| taffy_tree.style(*node).ok()) else {
++            continue;
++        };
++        let (columns, gap) = (parent.grid_template_columns.clone(), parent.gap.width);
++        for child in tree.children(dom) {
++            if !styles.get(&child).is_some_and(is_full_span_column_subgrid) {
++                continue;
++            }
++            let Some(&node) = taffy_by_dom.get(&child) else { continue };
++            let Ok(current) = taffy_tree.style(node) else { continue };
++            if current.grid_template_columns == columns && current.gap.width == gap {
++                continue;
++            }
++            let mut subgrid = current.clone();
++            subgrid.grid_template_columns = columns.clone();
++            subgrid.gap.width = gap;
++            changed |= taffy_tree.set_style(node, subgrid).is_ok();
++        }
++    }
++    changed
++}
++
+ /// Resolve a safe full-span column-subgrid subset in two passes.
+ ///
+ /// Gecko first collects subgrid descendants into the nearest non-subgridded
+@@ -8874,7 +8933,7 @@ where
+         });
+     }
+ 
+-    let mut changed = false;
++    let mut changed = apply_definite_column_subgrids(tree, taffy_tree, &taffy_by_dom, styles);
+     for plan in plans {
+         let target_track_sum = match taffy_tree.detailed_layout_info(plan.parent) {
+             taffy::tree::DetailedLayoutInfo::Grid(info)
 diff --git a/crates/obscura-render/src/paint.rs b/crates/obscura-render/src/paint.rs
-index 5069b07..d69a008 100644
+index bdb49a3..3f160e1 100644
 --- a/crates/obscura-render/src/paint.rs
 +++ b/crates/obscura-render/src/paint.rs
 @@ -5663,7 +5663,10 @@ fn paint_laid_dom_scrolled(

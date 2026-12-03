@@ -53,6 +53,26 @@ expect "$("${page[@]}" --eval '(() => {
   const at = (px, py) => Array.from(x.getImageData(px, py, 1, 1).data).join(",");
   return [at(19, 1), at(16, 3), at(5, 15)].join(" ");
 })()')" "0,0,0,0 0,0,255,255 0,0,255,255"
+# A path added to itself, and a path string with numbers after its close,
+# both end.
+expect "$("${page[@]}" --eval '(() => {
+  const p = new Path2D("M0 0 L10 0 Z 1 2"); p.addPath(p);
+  return "ended";
+})()')" "ended"
+
+# The rows of a data grid are subgrids of its fixed columns.
+cat > "$WORK/data/grid.html" <<'HTML'
+<!doctype html><style>
+body { margin: 0 }
+.grid { display: grid; grid-template-columns: 100px 100px 100px; width: 300px }
+.row { display: grid; grid-column: 1 / -1; grid-template: subgrid / subgrid }
+</style>
+<div class="grid">
+<div class="row"><div>a long first cell</div><div id="second">b</div><div id="third">c</div></div>
+</div>
+HTML
+expect "$(wasmtime run --dir "$WORK/data::/data" "$OUT/component.wasm" fetch --quiet file:///data/grid.html \
+    --eval '["second", "third"].map((id) => document.getElementById(id).getBoundingClientRect().left).join(",")')" "100,200"
 
 # Headers takes a list of pairs.
 expect "$("${page[@]}" --eval 'new Headers([["X-A", "1"], ["x-b", "2"]]).get("x-a") + new Headers([["X-A", "1"], ["x-b", "2"]]).get("X-B")')" "12"

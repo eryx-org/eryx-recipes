@@ -113,6 +113,24 @@ index 45aa677..b159069 100644
      /// Register a replaced element's intrinsic size as a taffy measure
      /// context. Percentage-sized image leaves still need their intrinsic
      /// max-content contribution while an auto-sized ancestor is measured.
+diff --git a/crates/obscura-render/src/paint.rs b/crates/obscura-render/src/paint.rs
+index 5069b07..bdb49a3 100644
+--- a/crates/obscura-render/src/paint.rs
++++ b/crates/obscura-render/src/paint.rs
+@@ -8048,7 +8048,12 @@ fn collect_web_fonts(
+         }).unwrap_or(false) {
+             continue;
+         }
+-        let css = tree.text_content(nid);
++        // Rules a script inserted (CSSStyleSheet.insertRule, as CSS-in-JS
++        // libraries do) stand for the element's text, as they do for layout.
++        let css = match tree.external_stylesheet(nid).and_then(|sheet| sheet.cssom_rules) {
++            Some(rules) => rules.iter().map(AsRef::as_ref).collect::<Vec<&str>>().join("\n"),
++            None => tree.text_content(nid),
++        };
+         for face in font_face_blocks(&css) {
+             if !font_face_covers_ascii(face) {
+                 continue;
 diff --git a/vendor/cosmic-text/src/swash.rs b/vendor/cosmic-text/src/swash.rs
 index 5f98819..fbefefc 100644
 --- a/vendor/cosmic-text/src/swash.rs

@@ -1,20 +1,23 @@
 diff --git a/crates/obscura-render/src/style.rs b/crates/obscura-render/src/style.rs
-index 75e91b8..036cfe4 100644
+index 75e91b8..a33cef3 100644
 --- a/crates/obscura-render/src/style.rs
 +++ b/crates/obscura-render/src/style.rs
-@@ -5074,6 +5074,184 @@ fn parse_grid_placement(value: &str) -> taffy::GridPlacement {
+@@ -5074,6 +5074,192 @@ fn parse_grid_placement(value: &str) -> taffy::GridPlacement {
      taffy::GridPlacement::Auto
  }
  
 +/// The value of one channel of a relative colour: a number, a percentage, a
 +/// channel keyword, `none`, or a `calc()` over those. `channels` gives each
 +/// keyword's value in the origin colour.
-+fn relative_channel(token: &str, channels: &[(&str, f32)]) -> Option<f32> {
++/// `percent` is what 1% is worth on the channel's scale: 2.55 for `rgb()`'s
++/// colours, 1 for `hsl()`'s saturation and lightness, 0.01 for alpha.
++fn relative_channel(token: &str, channels: &[(&str, f32)], percent: f32) -> Option<f32> {
 +    /// A recursive-descent evaluator for `+ - * /` and parentheses.
 +    struct Expression<'a> {
 +        text: &'a [u8],
 +        at: usize,
 +        channels: &'a [(&'a str, f32)],
++        percent: f32,
 +    }
 +    impl Expression<'_> {
 +        fn skip_space(&mut self) {
@@ -86,15 +89,22 @@ index 75e91b8..036cfe4 100644
 +                self.at += 1;
 +            }
 +            let value = std::str::from_utf8(&self.text[start..self.at]).ok()?.parse::<f32>().ok()?;
-+            // A unit (`%`, `deg`) names the channel's own scale, which is
-+            // the scale the keywords already use.
++            // A unit, converted to the scale the keywords use: the channel's
++            // own for a percentage, degrees for an angle.
++            let unit_start = self.at;
 +            while self.text.get(self.at).is_some_and(|c| c.is_ascii_alphabetic() || *c == b'%') {
 +                self.at += 1;
 +            }
-+            Some(value)
++            Some(match &self.text[unit_start..self.at] {
++                b"%" => value * self.percent,
++                b"turn" => value * 360.0,
++                b"rad" => value.to_degrees(),
++                b"grad" => value * 0.9,
++                _ => value,
++            })
 +        }
 +    }
-+    let mut expression = Expression { text: token.trim().as_bytes(), at: 0, channels };
++    let mut expression = Expression { text: token.trim().as_bytes(), at: 0, channels, percent };
 +    let value = expression.sum()?;
 +    expression.skip_space();
 +    (expression.at == expression.text.len() && value.is_finite()).then_some(value)
@@ -164,14 +174,12 @@ index 75e91b8..036cfe4 100644
 +        // Each form may only name its own channels.
 +        let allowed: &[(&str, f32)] = if is_hsl { &channels[3..] } else { &channels[..3] };
 +        let allowed: Vec<(&str, f32)> = allowed.iter().copied().chain([("alpha", alpha)]).collect();
-+        let x = relative_channel(first, &allowed)?;
-+        let y = relative_channel(second, &allowed)?;
-+        let z = relative_channel(third, &allowed)?;
++        let percent = if is_hsl { 1.0 } else { 2.55 };
++        let x = relative_channel(first, &allowed, percent)?;
++        let y = relative_channel(second, &allowed, percent)?;
++        let z = relative_channel(third, &allowed, percent)?;
 +        let alpha = match alpha_token {
-+            Some(token) => {
-+                let value = relative_channel(token, &allowed)?;
-+                if token.trim_end().ends_with('%') { value / 100.0 } else { value }
-+            }
++            Some(token) => relative_channel(token, &allowed, 0.01)?,
 +            None => alpha,
 +        };
 +        let a = (alpha.clamp(0.0, 1.0) * 255.0).round() as u8;
@@ -187,7 +195,7 @@ index 75e91b8..036cfe4 100644
  /// Parse a CSS color to RGBA. Handles #rgb, #rgba, #rrggbb, #rrggbbaa hex,
  /// rgb()/rgba(), `var(--x, fallback)` (uses the fallback), and a set of named
  /// colors. Returns None for anything else (transparent).
-@@ -5116,6 +5294,10 @@ fn parse_color_for_scheme(value: &str, dark_scheme: bool) -> Option<[u8; 4]> {
+@@ -5116,6 +5302,10 @@ fn parse_color_for_scheme(value: &str, dark_scheme: bool) -> Option<[u8; 4]> {
          }
          return None;
      }
@@ -198,3 +206,22 @@ index 75e91b8..036cfe4 100644
      // rgb()/rgba() functional notation.
      if let Some(rest) = lower_full
          .strip_prefix("rgb(")
+@@ -8889,6 +9079,18 @@ fn split_ws_paren(s: &str) -> Vec<&str> {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn relative_colours_take_channels_calc_and_units() {
++        assert_eq!(parse_color("rgb(from #204060 r g b)"), Some([0x20, 0x40, 0x60, 255]));
++        assert_eq!(parse_color("rgb(from #204060 b g r / 0.5)"), Some([0x60, 0x40, 0x20, 128]));
++        assert_eq!(parse_color("rgb(from red calc(r - 55) 100% 0% / 50%)"), Some([200, 255, 0, 128]));
++        assert_eq!(parse_color("hsl(from red 0.5turn s l)"), Some([0, 255, 255, 255]));
++        assert_eq!(parse_color("hsl(from red h s calc(l - 25))"), Some([128, 0, 0, 255]));
++        // hsl() has no `r`, and a relative colour needs its three channels.
++        assert_eq!(parse_color("hsl(from red r s l)"), None);
++        assert_eq!(parse_color("rgb(from red r g)"), None);
++    }
++
+     #[test]
+     fn functional_flex_basis_owners_follow_winning_declarations() {
+         let initial = "flex:0 0 calc(50% - 1em)";
