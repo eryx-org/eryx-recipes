@@ -87,6 +87,28 @@ expect "$(od -An -tx1 -N24 "$WORK/data/page.png" | tr -d ' \n')" "89504e470d0a1a
 # Without --dump it prints nothing (expect matches substrings: bracketed).
 expect "[$(( $("${page[@]}" --screenshot /data/page.png | wc -c) ))]" "[0]"
 
+# With OBSCURA_SCRIPT_CACHE_DIR, scripts and modules of 16 KiB or more load
+# from what an earlier run compiled, and behave as they did from source:
+# their functions' text and their URLs in stack traces too.
+mkdir -p "$WORK/data/cache"
+filler="$(head -c 20000 /dev/zero | tr '\0' ' ')"
+printf 'function big(n) { return n * 2; }\nfunction boom() { throw new Error("boom"); }\n/*%s*/\nwindow.fromBig = big(21);\n' "$filler" > "$WORK/data/big.js"
+printf 'export const twice = (n) => n * 2;\n/*%s*/\nwindow.fromModule = twice(4);\n' "$filler" > "$WORK/data/big.mjs"
+cat > "$WORK/data/cached.html" <<'HTML'
+<!doctype html><script src="big.js"></script><script type="module" src="big.mjs"></script>
+HTML
+cached=(wasmtime run --dir "$WORK/data::/data" --env OBSCURA_SCRIPT_CACHE_DIR=/data/cache "$OUT/component.wasm"
+    fetch --quiet file:///data/cached.html --eval)
+probe='[fromBig, fromModule, big.toString(), (() => { try { boom(); } catch (e) { return /big\.js:2/.test(e.stack) || e.stack; } })()].join("|")'
+want="42|8|function big(n) { return n * 2; }|true"
+expect "[$("${cached[@]}" "$probe")]" "[$want]"
+# (obscura's own bootstrap script is one more.)
+expect "entries: $(ls "$WORK/data/cache" | wc -l | tr -d ' ')" "entries: 3"
+expect "[$("${cached[@]}" "$probe")]" "[$want]"
+# A damaged entry is compiled afresh.
+for entry in "$WORK/data/cache"/*; do printf 'damaged' > "$entry"; done
+expect "[$("${cached[@]}" "$probe")]" "[$want]"
+
 # --max-wait raises the settle's cap but still returns once the page is
 # quiet: a fixed 60-second wait would be killed here.
 expect "$(timeout 30 "${page[@]}" --max-wait 60 --dump text)" "1-2-3 from script"

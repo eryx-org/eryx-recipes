@@ -16,6 +16,7 @@ use crate::error::{CoreError, JsError, ModuleLoaderError};
 use crate::ffi::{self, *};
 use crate::ops::{throw, Extension, FromOpArg, OpCtx, OpDecl, OpResult, OpState, Thrown};
 use crate::v8::{self, cstring, CALL_DEPTH};
+use crate::script_cache;
 use crate::ModuleSpecifier;
 
 /// The engine's heap limit. wasm32 has 4 GiB of address space in all.
@@ -536,7 +537,15 @@ impl Shared {
         let found = source.module_url_found.as_deref().unwrap_or(url);
         // SAFETY: the shim copies the text; a failure leaves the exception to take.
         unsafe {
-            let module = smc_compile_module(code.as_ptr() as *const c_char, code.len(), cstring(found).as_ptr());
+            let cached = script_cache::lookup("module", found, &code);
+            let module = smc_compile_module(
+                code.as_ptr() as *const c_char,
+                code.len(),
+                cstring(found).as_ptr(),
+                cached.bytes.as_ptr(),
+                cached.bytes.len(),
+                cached.slot,
+            );
             if module == 0 {
                 return Err(smc_exception_take());
             }
@@ -636,8 +645,19 @@ impl Shared {
 
 /// Compiles a classic script in the current realm.
 pub(crate) fn compile(source: &str, url: &str, line: u32) -> H {
-    // SAFETY: the shim copies nothing it keeps: the source is compiled at once.
-    unsafe { smc_compile(source.as_ptr() as *const c_char, source.len(), cstring(url).as_ptr(), line) }
+    let cached = script_cache::lookup("script", url, source);
+    // SAFETY: the shim keeps neither buffer: the source is compiled at once.
+    unsafe {
+        smc_compile(
+            source.as_ptr() as *const c_char,
+            source.len(),
+            cstring(url).as_ptr(),
+            line,
+            cached.bytes.as_ptr(),
+            cached.bytes.len(),
+            cached.slot,
+        )
+    }
 }
 
 /// A new context for the current runtime, with its bootstrap run.
@@ -839,6 +859,12 @@ pub struct PollEventLoopOptions {
 pub struct JsRuntime {
     shared: Rc<Shared>,
     isolate: v8::OwnedIsolate,
+}
+
+impl Drop for JsRuntime {
+    fn drop(&mut self) {
+        script_cache::flush();
+    }
 }
 
 impl JsRuntime {

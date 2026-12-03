@@ -19,12 +19,18 @@ fn main() {
         return;
     }
     let sdk = env::var("WASI_SDK_PATH").expect("WASI_SDK_PATH");
+    // The engine build, from the stamp the recipe's patch script writes, for
+    // the script cache: an encoded stencil only decodes with the same one.
+    println!("cargo:rerun-if-changed={sm}/.stamp");
+    let engine = std::fs::read_to_string(format!("{sm}/.stamp")).unwrap_or_else(|_| "unstamped".into());
+    let engine = engine.trim().replace(['"', '\\'], "");
     let target = env::var("TARGET").unwrap();
     cc::Build::new()
         .cpp(true)
         .compiler(format!("{sdk}/bin/clang++"))
         .archiver(format!("{sdk}/bin/llvm-ar"))
         .file("shim.cpp")
+        .define("SMC_ENGINE_ID", Some(format!("\"{engine}\"").as_str()))
         .include(format!("{sm}/include"))
         // The engine's build configuration: object layouts depend on it.
         .flag(format!("-include{sm}/include/js-confdefs.h"))

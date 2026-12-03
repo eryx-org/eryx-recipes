@@ -18,6 +18,13 @@
 # they fail, and `serve` needs a thread per connection, so it can't accept
 # one. `fetch` (one URL, or `--file`) is what works.
 #
+# Scripts can be kept compiled across runs: with OBSCURA_SCRIPT_CACHE_DIR
+# naming a directory, a script or module of 16 KiB or more loads from what an
+# earlier run compiled (SpiderMonkey stencils, with the functions it ran),
+# which saves about an eighth of a Grafana capture's CPU. The engine trusts
+# what it decodes, so the directory must be one only this command writes.
+# Nothing is evicted: a Grafana dashboard leaves about 56 MB.
+#
 # The `render` feature is on, for `--screenshot`. `stealth` (TLS
 # impersonation, BoringSSL) and `native-webgl` (dlopen) are left off.
 

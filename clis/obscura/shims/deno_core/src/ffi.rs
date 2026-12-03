@@ -60,9 +60,25 @@ extern "C" {
     pub fn smc_exception_clear();
     pub fn smc_throw(h: H);
     pub fn smc_new_error(kind: u32, message: H) -> H;
-    pub fn smc_compile(src: *const c_char, len: usize, url: *const c_char, line: u32) -> H;
+    pub fn smc_compile(
+        src: *const c_char,
+        len: usize,
+        url: *const c_char,
+        line: u32,
+        cached: *const u8,
+        cached_len: usize,
+        slot: i32,
+    ) -> H;
     pub fn smc_run(script: H) -> H;
-    pub fn smc_compile_module(src: *const c_char, len: usize, url: *const c_char) -> H;
+    pub fn smc_compile_module(
+        src: *const c_char,
+        len: usize,
+        url: *const c_char,
+        cached: *const u8,
+        cached_len: usize,
+        slot: i32,
+    ) -> H;
+    pub fn smc_cache_encode(slot: u32, out: *mut *const u8, out_len: *mut usize) -> bool;
     pub fn smc_module_load(module: H) -> H;
     pub fn smc_module_finish(pending: u32, module: H) -> bool;
     pub fn smc_module_fail(pending: u32, error: H) -> bool;

@@ -16,6 +16,7 @@ pub mod error;
 mod ffi;
 mod ops;
 mod runtime;
+mod script_cache;
 pub mod serde_v8;
 pub mod v8;
 

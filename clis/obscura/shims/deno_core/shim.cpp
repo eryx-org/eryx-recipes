@@ -34,6 +34,9 @@
 #include <string>
 #include <utility>
 #include <js/experimental/TypedData.h>
+#include <js/BuildId.h>
+#include <js/Transcoding.h>
+#include <js/experimental/JSStencil.h>
 
 typedef uint32_t H;
 
@@ -131,10 +134,58 @@ static bool module_metadata_hook(JSContext *cx, JS::HandleValue priv, JS::Handle
   return priv.isString() ? JS_DefineProperty(cx, meta, "url", priv, JSPROP_ENUMERATE) : true;
 }
 
+// The engine stamps encoded stencils with this and refuses to decode one
+// with another, so a cache from a different engine build compiles afresh.
+#ifndef SMC_ENGINE_ID
+#define SMC_ENGINE_ID "unknown"
+#endif
+static bool engine_build_id(JS::BuildIdCharVector *id) {
+  static const char ENGINE[] = SMC_ENGINE_ID;
+  return id->append(ENGINE, sizeof(ENGINE) - 1);
+}
+
+// Scripts and modules compiled for the script cache, by the slot the caller
+// gave: their stencils collect the functions compiled while they run, for
+// smc_cache_encode.
+struct CacheEntry {
+  JS::PersistentRootedScript *script = nullptr;
+  JS::PersistentRootedObject *module = nullptr;
+};
+static std::vector<CacheEntry> CACHE_ENTRIES;
+static JS::TranscodeBuffer CACHE_OUT;
+
+// A stencil decoded from `cached`, if it is a good one, or compiled.
+static already_AddRefed<JS::Stencil> stencil_for(const JS::CompileOptions &opts,
+                                                 JS::SourceText<mozilla::Utf8Unit> &source,
+                                                 const uint8_t *cached, size_t cached_len, bool module) {
+  if (cached_len) {
+    JS::DecodeOptions decode(opts);
+    JS::Stencil *stencil = nullptr;
+    if (JS::DecodeStencil(CX, decode, JS::TranscodeRange(cached, cached_len), &stencil) ==
+        JS::TranscodeResult::Ok)
+      return already_AddRefed<JS::Stencil>(stencil);
+    JS_ClearPendingException(CX);
+  }
+  return module ? JS::CompileModuleScriptToStencil(CX, opts, source)
+                : JS::CompileGlobalScriptToStencil(CX, opts, source);
+}
+static void cache_track(int32_t slot, JS::Stencil *stencil, JS::HandleScript script, JS::HandleObject module) {
+  if (slot < 0 || !JS::IsStencilCacheable(stencil)) return;
+  bool started = false;
+  bool ok = script ? JS::StartCollectingDelazifications(CX, script, stencil, started)
+                   : JS::StartCollectingDelazifications(CX, module, stencil, started);
+  if (!ok) return JS_ClearPendingException(CX);
+  if (CACHE_ENTRIES.size() <= size_t(slot)) CACHE_ENTRIES.resize(slot + 1);
+  CacheEntry &entry = CACHE_ENTRIES[slot];
+  if (script) entry.script = new JS::PersistentRootedScript(CX, script);
+  else entry.module = new JS::PersistentRootedObject(CX, module);
+}
+
 extern "C" {
 
 bool smc_init(uint32_t heap_mb) {
   if (CX) return true;
+  JS::SetProcessBuildIdOp(engine_build_id);
   if (!JS_Init()) return false;
   CX = JS_NewContext(size_t(heap_mb) * 1024 * 1024);
   if (!CX) return false;
@@ -522,13 +573,27 @@ H smc_new_error(uint32_t kind, H message) {
 }
 
 // --- scripts ---
-H smc_compile(const char *src, size_t len, const char *url, uint32_t line) {
+// `cached` is an encoded stencil of this source, or empty; `slot` is where
+// smc_cache_encode finds the script, or -1 not to cache it.
+H smc_compile(const char *src, size_t len, const char *url, uint32_t line, const uint8_t *cached,
+              size_t cached_len, int32_t slot) {
   JS::CompileOptions opts(CX);
   opts.setFileAndLine(url, line ? line : 1);
   JS::SourceText<mozilla::Utf8Unit> source;
   if (!source.init(CX, src, len, JS::SourceOwnership::Borrowed)) return 0;
-  JS::RootedScript script(CX, JS::Compile(CX, opts, source));
-  if (!script) return 0;
+  JS::RootedScript script(CX);
+  if (cached_len || slot >= 0) {
+    RefPtr<JS::Stencil> stencil = stencil_for(opts, source, cached, cached_len, false);
+    if (!stencil) return 0;
+    JS::InstantiateOptions instantiate(opts);
+    script = JS::InstantiateGlobalStencil(CX, instantiate, stencil);
+    if (!script) return 0;
+    cache_track(slot, stencil, script, nullptr);
+  } else {
+    // Not cached: the engine's own path, which a stencil round trip slows.
+    script = JS::Compile(CX, opts, source);
+    if (!script) return 0;
+  }
   // The URL, as the referrer of any import() the script makes.
   JSString *u = JS_NewStringCopyZ(CX, url);
   if (!u) return 0;
@@ -549,18 +614,59 @@ H smc_run(H script_h) {
 }
 
 // --- modules ---
-H smc_compile_module(const char *src, size_t len, const char *url) {
+H smc_compile_module(const char *src, size_t len, const char *url, const uint8_t *cached,
+                     size_t cached_len, int32_t slot) {
   JS::CompileOptions opts(CX);
   opts.setFileAndLine(url, 1);
   JS::SourceText<mozilla::Utf8Unit> source;
   if (!source.init(CX, src, len, JS::SourceOwnership::Borrowed)) return 0;
-  JS::RootedObject module(CX, JS::CompileModule(CX, opts, source));
-  if (!module) return 0;
+  JS::RootedObject module(CX);
+  if (cached_len || slot >= 0) {
+    RefPtr<JS::Stencil> stencil = stencil_for(opts, source, cached, cached_len, true);
+    if (!stencil) return 0;
+    JS::InstantiateOptions instantiate(opts);
+    module = JS::InstantiateModuleStencil(CX, instantiate, stencil);
+    if (!module) return 0;
+    cache_track(slot, stencil, nullptr, module);
+  } else {
+    module = JS::CompileModule(CX, opts, source);
+    if (!module) return 0;
+  }
   JSString *u = JS_NewStringCopyZ(CX, url);
   if (!u) return 0;
   JS::SetModulePrivate(module, JS::StringValue(u));
   return push(JS::ObjectValue(*module));
 }
+// The stencil of the script or module in `slot`, with the functions compiled
+// while it ran, encoded; false if there is none or it can't be encoded. The
+// bytes stay valid until the next call. Collecting stops: call it once.
+bool smc_cache_encode(uint32_t slot, const uint8_t **out, size_t *out_len) {
+  if (slot >= CACHE_ENTRIES.size()) return false;
+  CacheEntry entry = std::exchange(CACHE_ENTRIES[slot], CacheEntry{});
+  JS::Stencil *raw = nullptr;
+  bool ok = false;
+  if (entry.script) {
+    JS::RootedScript script(CX, *entry.script);
+    JSAutoRealm realm(CX, script);
+    ok = JS::FinishCollectingDelazifications(CX, script, &raw);
+    delete entry.script;
+  } else if (entry.module) {
+    JS::RootedObject module(CX, *entry.module);
+    JSAutoRealm realm(CX, module);
+    ok = JS::FinishCollectingDelazifications(CX, module, &raw);
+    delete entry.module;
+  }
+  RefPtr<JS::Stencil> stencil = already_AddRefed<JS::Stencil>(raw);
+  CACHE_OUT.clear();
+  if (!ok || !stencil || JS::EncodeStencil(CX, stencil, CACHE_OUT) != JS::TranscodeResult::Ok) {
+    JS_ClearPendingException(CX);
+    return false;
+  }
+  *out = CACHE_OUT.begin();
+  *out_len = CACHE_OUT.length();
+  return true;
+}
+
 // Starts loading the module's imports; the returned promise settles once
 // every request the load hook reported has been finished or failed.
 H smc_module_load(H module_h) {
