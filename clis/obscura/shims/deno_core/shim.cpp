@@ -30,6 +30,9 @@
 #include <js/SharedArrayBuffer.h>
 #include <js/SourceText.h>
 #include <js/StructuredClone.h>
+#include <js/WeakMap.h>
+#include <string>
+#include <utility>
 #include <js/experimental/TypedData.h>
 
 typedef uint32_t H;
@@ -53,11 +56,11 @@ struct PendingImport {
   JS::PersistentRootedScript referrer;
   JS::PersistentRootedObject request;
   JS::PersistentRootedValue payload;
-  bool live;
-  PendingImport(JSContext *cx) : referrer(cx), request(cx), payload(cx), live(true) {}
+  PendingImport(JSContext *cx) : referrer(cx), request(cx), payload(cx) {}
 };
 static std::vector<PendingImport *> IMPORTS;
 static std::vector<JS::PersistentRootedScript *> SCRIPTS;
+static std::vector<std::pair<std::string, JS::PersistentRootedObject *>> PRIVATES;
 
 static JSClass global_class = {"Window", JSCLASS_GLOBAL_FLAGS, &JS::DefaultGlobalClassOps};
 
@@ -263,12 +266,30 @@ H smc_function(const char *name, uint32_t nargs, void *data) {
   js::SetFunctionNativeReserved(fo, 0, JS::PrivateValue(data));
   return push(JS::ObjectValue(*fo));
 }
-// A symbol unique to `name`, standing in for v8::Private keys.
-H smc_private_symbol(const char *name, size_t len) {
-  JS::RootedString s(CX, JS_NewStringCopyUTF8N(CX, JS::UTF8Chars(name, len)));
-  if (!s) return 0;
-  JS::Symbol *sym = JS::GetSymbolFor(CX, s);
-  return sym ? push(JS::SymbolValue(sym)) : 0;
+// The WeakMap for `name`, standing in for a v8::Private key: values are kept
+// against objects where no script can see, enumerate or forge them, and
+// frozen objects can carry them.
+H smc_private(const char *name, size_t len) {
+  std::string key(name, len);
+  for (auto &entry : PRIVATES)
+    if (entry.first == key) return push(JS::ObjectValue(**entry.second));
+  JSObject *map = JS::NewWeakMapObject(CX);
+  if (!map) return 0;
+  PRIVATES.emplace_back(key, new JS::PersistentRootedObject(CX, map));
+  return push(JS::ObjectValue(*map));
+}
+// The value kept for `object`; undefined when there is none.
+H smc_private_get(H map, H object) {
+  JS::RootedObject m(CX, obj(map));
+  JS::RootedValue key(CX, val(object)), out(CX);
+  if (!key.isObject()) return push(JS::UndefinedValue());
+  return JS::GetWeakMapEntry(CX, m, key, &out) ? push(out) : 0;
+}
+bool smc_private_set(H map, H object, H value) {
+  JS::RootedObject m(CX, obj(map));
+  JS::RootedValue key(CX, val(object)), v(CX, val(value));
+  if (!key.isObject()) return type_error("private value on a non-object");
+  return JS::SetWeakMapEntry(CX, m, key, v);
 }
 
 // --- inspecting values ---
@@ -545,10 +566,11 @@ H smc_module_load(H module_h) {
   if (!JS::LoadRequestedModules(CX, module, host, &promise)) return 0;
   return push(JS::ObjectValue(*promise));
 }
+// Answers an import request, once: its record is released.
 bool smc_module_finish(uint32_t pending, H module_h) {
   PendingImport *p = IMPORTS[pending];
-  if (!p->live) return true;
-  p->live = false;
+  if (!p) return true;
+  IMPORTS[pending] = nullptr;
   JS::RootedObject module(CX, obj(module_h));
   bool dynamic = false;
   if (p->payload.isObject()) {
@@ -556,20 +578,16 @@ bool smc_module_finish(uint32_t pending, H module_h) {
     dynamic = JS::IsPromiseObject(payload);
   }
   bool ok = JS::FinishLoadingImportedModule(CX, p->referrer, p->request, p->payload, module, dynamic);
-  p->referrer = nullptr;
-  p->request = nullptr;
-  p->payload.setUndefined();
+  delete p;
   return ok;
 }
 bool smc_module_fail(uint32_t pending, H error) {
   PendingImport *p = IMPORTS[pending];
-  if (!p->live) return true;
-  p->live = false;
+  if (!p) return true;
+  IMPORTS[pending] = nullptr;
   JS::RootedValue e(CX, val(error));
   bool ok = JS::FinishLoadingImportedModuleFailed(CX, p->payload, e);
-  p->referrer = nullptr;
-  p->request = nullptr;
-  p->payload.setUndefined();
+  delete p;
   return ok;
 }
 bool smc_module_link(H module_h) {

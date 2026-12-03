@@ -31,7 +31,9 @@ extern "C" {
     pub fn smc_array(len: u32) -> H;
     pub fn smc_uint8array(data: *const u8, len: usize) -> H;
     pub fn smc_function(name: *const c_char, nargs: u32, data: *mut c_void) -> H;
-    pub fn smc_private_symbol(name: *const c_char, len: usize) -> H;
+    pub fn smc_private(name: *const c_char, len: usize) -> H;
+    pub fn smc_private_get(map: H, object: H) -> H;
+    pub fn smc_private_set(map: H, object: H, value: H) -> bool;
     pub fn smc_kind(h: H) -> u32;
     pub fn smc_is_array(h: H) -> bool;
     pub fn smc_is_promise(h: H) -> bool;

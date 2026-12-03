@@ -49,10 +49,10 @@ index b5b4fee..f7a63bb 100644
          port: address.port(),
          websocket_path: "/devtools/browser",
 diff --git a/crates/obscura-cli/src/main.rs b/crates/obscura-cli/src/main.rs
-index ba9574e..764f9f8 100644
+index ba9574e..73ee5ef 100644
 --- a/crates/obscura-cli/src/main.rs
 +++ b/crates/obscura-cli/src/main.rs
-@@ -4,11 +4,23 @@ use std::sync::Arc;
+@@ -4,11 +4,51 @@ use std::sync::Arc;
  use std::time::Instant;
  
  mod pool;
@@ -68,6 +68,34 @@ index ba9574e..764f9f8 100644
 +        std::fs::write(path, contents)
 +    }
 +}
++
++// Likewise tokio's stdout, which writes on that pool.
++#[cfg(not(target_os = "wasi"))]
++fn async_stdout() -> tokio::io::Stdout {
++    tokio::io::stdout()
++}
++#[cfg(target_os = "wasi")]
++fn async_stdout() -> SyncStdout {
++    SyncStdout
++}
++#[cfg(target_os = "wasi")]
++struct SyncStdout;
++#[cfg(target_os = "wasi")]
++impl tokio::io::AsyncWrite for SyncStdout {
++    fn poll_write(
++        self: std::pin::Pin<&mut Self>,
++        _cx: &mut std::task::Context<'_>,
++        buf: &[u8],
++    ) -> std::task::Poll<std::io::Result<usize>> {
++        std::task::Poll::Ready(std::io::Write::write(&mut std::io::stdout(), buf))
++    }
++    fn poll_flush(self: std::pin::Pin<&mut Self>, _cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
++        std::task::Poll::Ready(std::io::Write::flush(&mut std::io::stdout()))
++    }
++    fn poll_shutdown(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
++        self.poll_flush(cx)
++    }
++}
  
  use clap::{Parser, Subcommand};
  use obscura_browser::{BrowserContext, Page};
@@ -77,7 +105,7 @@ index ba9574e..764f9f8 100644
  use tokio::time::{timeout, Duration};
  
  #[derive(Parser)]
-@@ -401,8 +413,16 @@ fn effective_v8_flags(user: Option<&str>) -> String {
+@@ -401,8 +441,16 @@ fn effective_v8_flags(user: Option<&str>) -> String {
      }
  }
  
@@ -94,7 +122,7 @@ index ba9574e..764f9f8 100644
  fn main() -> anyhow::Result<()> {
      std::thread::Builder::new()
          .name("obscura-main".to_string())
-@@ -714,7 +734,7 @@ async fn run_cli() -> anyhow::Result<()> {
+@@ -714,7 +762,7 @@ async fn run_cli() -> anyhow::Result<()> {
  }
  
  async fn wait_for_serve_worker(
@@ -103,7 +131,7 @@ index ba9574e..764f9f8 100644
      port: u16,
      deadline: tokio::time::Instant,
  ) -> anyhow::Result<()> {
-@@ -749,7 +769,7 @@ async fn respawn_worker(
+@@ -749,7 +797,7 @@ async fn respawn_worker(
      make_cmd: &WorkerCommand,
      max_connections: Option<usize>,
      stop: &tokio::sync::watch::Receiver<()>,
@@ -112,7 +140,7 @@ index ba9574e..764f9f8 100644
      loop {
          // ponytail: fixed retry bounds crash loops; add backoff if
          // persistently failing worker configurations need it.
-@@ -783,7 +803,7 @@ async fn respawn_worker(
+@@ -783,7 +831,7 @@ async fn respawn_worker(
  /// Let a replaced worker finish its live connections, then kill it. On
  /// shutdown it is stopped like the active workers.
  async fn drain_worker(
@@ -121,7 +149,7 @@ index ba9574e..764f9f8 100644
      old: Arc<pool::Worker>,
      timeout: Duration,
      mut stop: tokio::sync::watch::Receiver<()>,
-@@ -811,7 +831,7 @@ async fn drain_worker(
+@@ -811,7 +859,7 @@ async fn drain_worker(
  
  async fn supervise_worker(
      slot: Arc<pool::Slot>,
@@ -130,7 +158,7 @@ index ba9574e..764f9f8 100644
      make_cmd: WorkerCommand,
      policy: pool::RecyclePolicy,
      drain_timeout: Duration,
-@@ -1152,17 +1172,22 @@ fn shutdown_signal() -> std::io::Result<impl std::future::Future<Output = ()>> {
+@@ -1152,17 +1200,22 @@ fn shutdown_signal() -> std::io::Result<impl std::future::Future<Output = ()>> {
              }
          })
      }
@@ -155,7 +183,7 @@ index ba9574e..764f9f8 100644
      #[cfg(unix)]
      if let Some(pid) = child.id() {
          // SAFETY: plain signal send to a child we still own (not yet reaped).
-@@ -1313,6 +1338,8 @@ async fn run_fetch(
+@@ -1313,6 +1366,8 @@ async fn run_fetch(
      // fetch can never wedge the worker, a daemon thread force-exits if the whole
      // operation overruns navigation + every configured settle pass + grace. A
      // normal fetch returns first and the process exits before this fires.
@@ -164,7 +192,7 @@ index ba9574e..764f9f8 100644
      {
          let settle_passes = if eval_at_capture_boundary {
              1 + u64::from(controlled_scroll_request.is_some())
-@@ -1790,7 +1817,7 @@ async fn run_batch_fetch(
+@@ -1790,11 +1845,11 @@ async fn run_batch_fetch(
      }
  
      if let Some(path) = output {
@@ -173,7 +201,12 @@ index ba9574e..764f9f8 100644
              .await
              .map_err(|e| anyhow::anyhow!("Failed to write {}: {}", path.display(), e))?;
      } else {
-@@ -1836,7 +1863,7 @@ async fn write_or_print(
+-        let mut stdout = tokio::io::stdout();
++        let mut stdout = async_stdout();
+         stdout
+             .write_all(out.as_bytes())
+             .await
+@@ -1836,7 +1891,7 @@ async fn write_or_print(
      output: Option<&std::path::PathBuf>,
  ) -> anyhow::Result<()> {
      if let Some(path) = output {
@@ -182,7 +215,7 @@ index ba9574e..764f9f8 100644
              .await
              .map_err(|e| anyhow::anyhow!("Failed to write {}: {}", path.display(), e))?;
      } else {
-@@ -1850,7 +1877,7 @@ async fn write_or_print_bytes(
+@@ -1850,13 +1905,13 @@ async fn write_or_print_bytes(
      output: Option<&std::path::PathBuf>,
  ) -> anyhow::Result<()> {
      if let Some(path) = output {
@@ -191,6 +224,13 @@ index ba9574e..764f9f8 100644
              .await
              .map_err(|e| anyhow::anyhow!("Failed to write {}: {}", path.display(), e))?;
      } else {
+         // Write raw bytes to stdout — never println! (would append a newline
+         // and break binary payloads like JPEG/PNG).
+-        let mut stdout = tokio::io::stdout();
++        let mut stdout = async_stdout();
+         stdout_write_result(stdout.write_all(bytes).await)?;
+         stdout_write_result(stdout.flush().await)?;
+     }
 diff --git a/crates/obscura-cli/src/process.rs b/crates/obscura-cli/src/process.rs
 new file mode 100644
 index 0000000..81cbac0
@@ -590,6 +630,19 @@ index 3acb647..3ac2d0e 100644
 +    std::fs::write(&path, source).expect("Failed to write bootstrap.js");
 +    println!("cargo:rustc-env=OBSCURA_SNAPSHOT_PATH={}", path.display());
  }
+diff --git a/crates/obscura-js/js/bootstrap.js b/crates/obscura-js/js/bootstrap.js
+index 3193764..d436116 100644
+--- a/crates/obscura-js/js/bootstrap.js
++++ b/crates/obscura-js/js/bootstrap.js
+@@ -13522,7 +13522,7 @@ function _structuredClone(value, seen) {
+     seen.set(value, copy);
+     return copy;
+   }
+-  if (value instanceof SharedArrayBuffer) {
++  if (typeof SharedArrayBuffer === 'function' && value instanceof SharedArrayBuffer) {
+     return value; // transferable, not copyable
+   }
+   if (value instanceof Date) return new Date(value.getTime());
 diff --git a/crates/obscura-js/js/indexed_db.js b/crates/obscura-js/js/indexed_db.js
 index 37c3e9d..145258d 100644
 --- a/crates/obscura-js/js/indexed_db.js
@@ -604,7 +657,7 @@ index 37c3e9d..145258d 100644
  }
  
 diff --git a/crates/obscura-js/src/cdp_watchdog.rs b/crates/obscura-js/src/cdp_watchdog.rs
-index 77022ae..d2adcaf 100644
+index 77022ae..46e577f 100644
 --- a/crates/obscura-js/src/cdp_watchdog.rs
 +++ b/crates/obscura-js/src/cdp_watchdog.rs
 @@ -96,15 +96,21 @@ fn shared() -> &'static Arc<Shared> {
@@ -630,7 +683,7 @@ index 77022ae..d2adcaf 100644
      })
  }
  
-+#[cfg_attr(target_os = "wasi", allow(dead_code))]
++#[cfg_attr(target_os = "wasi", expect(dead_code, reason = "only the watchdog thread runs it, and WASI has none"))]
  fn watchdog_loop(s: Arc<Shared>) {
      let mut guard = s.state.lock().unwrap();
      loop {

@@ -165,7 +165,11 @@ impl<F: Future> Future for Cancelable<F> {
         match self.future.as_mut().poll(cx) {
             Poll::Ready(value) => Poll::Ready(Ok(value)),
             Poll::Pending => {
-                self.handle.wakers.borrow_mut().push(cx.waker().clone());
+                // One entry per waiting task, however often it is polled.
+                let mut wakers = self.handle.wakers.borrow_mut();
+                if !wakers.iter().any(|waker| waker.will_wake(cx.waker())) {
+                    wakers.push(cx.waker().clone());
+                }
                 Poll::Pending
             }
         }

@@ -453,6 +453,12 @@ fn kind(h: H) -> u32 {
     unsafe { smc_kind(h) }
 }
 
+/// The shim's builtin classes: 8 is an ArrayBuffer, 9 a view of one.
+fn class(h: H) -> u32 {
+    // SAFETY: the handle is live.
+    unsafe { smc_class(h) }
+}
+
 #[repr(transparent)]
 pub struct Value(H);
 /// What a handle refers to before it is known to be a value.
@@ -470,14 +476,14 @@ value_types! {
     Function: Object [Object, Value] |h| kind(h) == 7;
     Array: Object [Object, Value] |h| unsafe { smc_is_array(h) };
     Promise: Object [Object, Value] |h| unsafe { smc_is_promise(h) };
-    ArrayBuffer: Object [Object, Value] |h| kind(h) == 6;
-    SharedArrayBuffer: Object [Object, Value] |h| kind(h) == 6;
-    ArrayBufferView: Object [Object, Value] |h| kind(h) == 6;
-    Uint8Array: ArrayBufferView [ArrayBufferView, Object, Value] |h| kind(h) == 6;
+    ArrayBuffer: Object [Object, Value] |h| class(h) == 8;
+    SharedArrayBuffer: Object [Object, Value] |h| class(h) == 8;
+    ArrayBufferView: Object [Object, Value] |h| class(h) == 9;
+    Uint8Array: ArrayBufferView [ArrayBufferView, Object, Value] |h| class(h) == 9;
     Context: Value [Value] |h| kind(h) == 6;
     Script: Value [Value] |h| kind(h) == 3;
     Message: Value [Value] |_| true;
-    Private: Value [Value] |h| kind(h) == 5;
+    Private: Value [Value] |h| kind(h) == 6;
 }
 
 impl Value {
@@ -526,10 +532,10 @@ impl Value {
         kind(self.0) == 8
     }
     pub fn is_array_buffer(&self) -> bool {
-        self.buffer().is_some() && !self.is_array_buffer_view()
+        class(self.0) == 8
     }
     pub fn is_array_buffer_view(&self) -> bool {
-        false
+        class(self.0) == 9
     }
     pub fn boolean_value<S>(&self, _scope: &mut S) -> bool {
         // SAFETY: the handle is live.
@@ -565,11 +571,6 @@ impl Value {
     }
     pub fn same_value(&self, other: Local<'_, Value>) -> bool {
         self.strict_equals(other)
-    }
-    pub(crate) fn buffer(&self) -> Option<(*mut u8, usize)> {
-        let (mut data, mut len) = (std::ptr::null_mut(), 0usize);
-        // SAFETY: the handle is live.
-        unsafe { smc_buffer(self.0, &mut data, &mut len) }.then_some((data, len))
     }
 }
 
@@ -633,13 +634,12 @@ impl String {
 }
 
 impl Private {
-    /// A private key shared by everything that asks for `name`: a symbol
-    /// registered under it.
+    /// The private key shared by everything that asks for `name`. It is a
+    /// WeakMap the engine keeps: see `smc_private`.
     pub fn for_api<'s>(_scope: &mut PinScope<'s, '_>, name: Option<Local<'s, String>>) -> Local<'s, Private> {
         let name = name.and_then(|n| ffi::to_string(n.0)).unwrap_or_default();
-        let key = format!("obscura.private.{name}");
         // SAFETY: the shim copies the name.
-        Local::from_handle(unsafe { smc_private_symbol(key.as_ptr() as *const c_char, key.len()) })
+        Local::from_handle(unsafe { smc_private(name.as_ptr() as *const c_char, name.len()) })
     }
 }
 
@@ -682,14 +682,16 @@ impl Object {
         // SAFETY: both handles are live.
         unsafe { smc_delete(self.0, key.0) }.then_some(true)
     }
-    pub fn get_private<'s>(&self, scope: &mut PinScope<'s, '_>, key: Local<'_, Private>) -> Option<Local<'s, Value>> {
-        self.get(scope, key.cast())
+    pub fn get_private<'s>(&self, _scope: &mut PinScope<'s, '_>, key: Local<'_, Private>) -> Option<Local<'s, Value>> {
+        // SAFETY: the handles are live.
+        Local::optional(unsafe { smc_private_get(key.0, self.0) })
     }
-    pub fn set_private(&self, scope: &mut PinScope<'_, '_>, key: Local<'_, Private>, value: Local<'_, Value>) -> Option<bool> {
-        self.set(scope, key.cast(), value)
+    pub fn set_private(&self, _scope: &mut PinScope<'_, '_>, key: Local<'_, Private>, value: Local<'_, Value>) -> Option<bool> {
+        // SAFETY: the handles are live.
+        unsafe { smc_private_set(key.0, self.0, value.0) }.then_some(true)
     }
     pub fn has_private(&self, scope: &mut PinScope<'_, '_>, key: Local<'_, Private>) -> Option<bool> {
-        self.has(scope, key.cast())
+        self.get_private(scope, key).map(|value| !value.is_undefined())
     }
     pub fn get_own_property_names<'s>(&self, _scope: &mut PinScope<'s, '_>, _args: GetPropertyNamesArgs) -> Option<Local<'s, Array>> {
         // SAFETY: the handle is live.
@@ -799,7 +801,7 @@ pub struct ScriptOrigin<'s> {
 }
 
 impl<'s> ScriptOrigin<'s> {
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "rusty_v8's signature, which obscura calls")]
     pub fn new(
         _scope: &mut PinScope<'s, '_>,
         resource_name: Local<'s, Value>,

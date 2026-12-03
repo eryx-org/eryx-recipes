@@ -8,16 +8,30 @@ cat > "$WORK/data/page.html" <<'HTML'
 document.title = "scripted";
 document.getElementById("p").textContent = [3, 1, 2].sort().join("-") + " from script";
 Promise.resolve().then(() => setTimeout(() => document.body.append("timer ran"), 10));
+setTimeout(() => document.body.append("never"), 1e30);
+window.sharedRuns = 0;
 </script>
-<script type="module">document.body.append(" module ran");</script>
+<script type="module" src="entry.js"></script>
+<script type="module" src="shared.js"></script>
+<script type="module">
+await import("./shared.js");
+document.body.append(" module ran, shared ran " + window.sharedRuns + " time(s)");
+</script>
 HTML
+# shared.js is one module however it is reached: as entry.js's import, as a
+# script of its own, and through import().
+echo 'import "./shared.js";' > "$WORK/data/entry.js"
+echo 'window.sharedRuns++;' > "$WORK/data/shared.js"
 page=(wasmtime run --dir "$WORK/data::/data" "$OUT/component.wasm" fetch --quiet file:///data/page.html)
 text="$("${page[@]}" --dump text)"
 expect "$text" "1-2-3 from script"
 expect "$text" "timer ran"
-expect "$text" "module ran"
+expect "$text" "module ran, shared ran 1 time(s)"
 expect "$("${page[@]}" --eval 'document.title + "/" + typeof fetch')" "scripted/function"
 expect "$("${page[@]}" --dump html)" '<p id="p">1-2-3 from script</p>'
+
+# The response as it came, to stdout.
+expect "$("${page[@]}" --dump original)" '<p id="p">from markup</p>'
 
 # A screenshot is a PNG of the default viewport, 1280 by 720.
 "${page[@]}" --screenshot /data/page.png > /dev/null

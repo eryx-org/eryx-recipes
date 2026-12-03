@@ -31,6 +31,7 @@ pub fn op2(_attr: TokenStream, item: TokenStream) -> TokenStream {
 
     let mut setup = Vec::new();
     let mut args = Vec::new();
+    let (mut uses_scope, mut uses_state) = (false, false);
     let mut index = 0u32;
     for (position, input) in func.sig.inputs.iter_mut().enumerate() {
         let FnArg::Typed(arg) = input else {
@@ -45,14 +46,18 @@ pub fn op2(_attr: TokenStream, item: TokenStream) -> TokenStream {
         let text = ty.to_token_stream().to_string().replace(' ', "");
         let var = format_ident!("__arg{}", position);
         if text.contains("PinScope") {
+            uses_scope = true;
             args.push(quote!(&mut __scope));
         } else if text == "&OpState" {
+            uses_state = true;
             setup.push(quote!(let __state_ref = __state.borrow();));
             args.push(quote!(&*__state_ref));
         } else if text == "&mutOpState" {
+            uses_state = true;
             setup.push(quote!(let mut __state_mut = __state.borrow_mut();));
             args.push(quote!(&mut *__state_mut));
         } else if text.starts_with("Rc<RefCell<OpState>>") {
+            uses_state = true;
             args.push(quote!(__state.clone()));
         } else {
             let this = index;
@@ -103,16 +108,18 @@ pub fn op2(_attr: TokenStream, item: TokenStream) -> TokenStream {
         }
     };
 
+    // Only what this op uses, so the expansion compiles without warnings.
+    let scope = uses_scope.then(|| quote!(let mut __scope = ::deno_core::v8::PinnedRef::callback();));
+    let state = uses_state.then(|| quote!(let __state = __ctx.state.clone();));
+    let ctx = if index > 0 || uses_state || is_async { quote!(__ctx) } else { quote!(_ctx) };
+
     quote! {
         #(#outer_attrs)*
-        #[allow(non_snake_case, clippy::too_many_arguments)]
         #vis fn #name() -> ::deno_core::OpDecl {
-            #[allow(clippy::too_many_arguments)]
             #func
-            #[allow(unused_mut, unused_variables)]
-            fn __call(__ctx: &mut ::deno_core::OpCtx) -> ::deno_core::OpResult {
-                let mut __scope = ::deno_core::v8::PinnedRef::callback();
-                let __state = __ctx.state.clone();
+            fn __call(#ctx: &mut ::deno_core::OpCtx) -> ::deno_core::OpResult {
+                #scope
+                #state
                 #(#setup)*
                 #body
             }

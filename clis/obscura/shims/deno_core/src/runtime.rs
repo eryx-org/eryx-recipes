@@ -209,6 +209,8 @@ pub(crate) struct Shared {
     handlers: RefCell<Vec<(v8::Global<v8::Value>, Handlers)>>,
     /// Promises rejected with no handler yet, with whether they were reported.
     rejections: RefCell<Vec<(v8::Global<v8::Value>, bool)>>,
+    /// Reported promises that have since gained a handler, for the page to hear of.
+    handled: RefCell<Vec<v8::Global<v8::Value>>>,
     imports: RefCell<Vec<ImportRequest>>,
     import_task: RefCell<Option<Pin<Box<dyn Future<Output = ()>>>>>,
     modules: RefCell<Vec<Module>>,
@@ -425,8 +427,28 @@ impl Shared {
         Ok(progressed)
     }
 
-    /// Reports the promises still rejected and unhandled after a turn.
+    /// Reports the promises still rejected and unhandled after a turn, and
+    /// the reported ones that gained a handler during it.
     fn report_rejections(&self) -> Result<(), CoreError> {
+        for promise in std::mem::take(&mut *self.handled.borrow_mut()) {
+            promise.with(|promise| {
+                // SAFETY: the handles are live.
+                let global = unsafe { smc_global_of(promise) };
+                let Some(handler) = self.handler(global, |h| h.handled_rejection.as_ref()) else { return };
+                in_realm(global, || {
+                    handler.with(|handler| {
+                        // SAFETY: the handles are live; a handler that throws is ignored.
+                        unsafe {
+                            let argv = [promise, smc_promise_result(promise)];
+                            if smc_call(handler, smc_undefined(), argv.as_ptr(), 2) == 0 {
+                                smc_exception_clear();
+                            }
+                            smc_run_jobs();
+                        }
+                    })
+                });
+            });
+        }
         loop {
             let next = {
                 let mut rejections = self.rejections.borrow_mut();
@@ -694,8 +716,9 @@ fn op_try_close(ctx: &mut OpCtx) -> OpResult {
 }
 
 fn core_create_timer(ctx: &mut OpCtx) -> OpResult {
-    let delay = f64::from_arg(ctx, 1).unwrap_or(0.0);
-    let delay = Duration::from_secs_f64(if delay.is_finite() { delay.max(0.0) / 1000.0 } else { 0.0 });
+    // Clamped as browsers clamp it, which also keeps the deadline in range.
+    let delay = f64::from_arg(ctx, 1)?;
+    let delay = Duration::from_millis(if delay.is_nan() { 0 } else { delay.clamp(0.0, u32::MAX as f64) as u64 });
     let repeat = bool::from_arg(ctx, 3)?;
     // SAFETY: the handle is live.
     let refed = unsafe { smc_kind(ctx.arg(4)) } == 0 || bool::from_arg(ctx, 4)?;
@@ -786,23 +809,10 @@ extern "C" fn smc_rs_promise_rejection(promise: H, handled: bool) {
     }
     let Some(index) = known else { return };
     let (entry, reported) = rejections.remove(index);
-    drop(rejections);
-    if !reported {
-        return;
-    }
-    // The page was told it went unhandled; tell it a handler arrived.
-    // SAFETY: the handles are live.
-    let global = unsafe { smc_global_of(promise) };
-    if let Some(handler) = shared.handler(global, |h| h.handled_rejection.as_ref()) {
-        handler.with(|handler| {
-            // SAFETY: the handles are live.
-            unsafe {
-                let argv = [v8::ToLocal::to_handle(&entry), smc_promise_result(promise)];
-                if smc_call(handler, smc_undefined(), argv.as_ptr(), 2) == 0 {
-                    smc_exception_clear();
-                }
-            }
-        });
+    // The page was told it went unhandled, so it is told a handler arrived:
+    // from the event loop, as this runs in the middle of `then`.
+    if reported {
+        shared.handled.borrow_mut().push(entry);
     }
 }
 
@@ -844,6 +854,7 @@ impl JsRuntime {
             sleep: RefCell::new(None),
             handlers: RefCell::new(Vec::new()),
             rejections: RefCell::new(Vec::new()),
+            handled: RefCell::new(Vec::new()),
             imports: RefCell::new(Vec::new()),
             import_task: RefCell::new(None),
             modules: RefCell::new(Vec::new()),
@@ -964,6 +975,15 @@ impl JsRuntime {
         let shared = self.shared.clone();
         shared.enter();
         let url = specifier.as_str();
+        // A module is loaded once: one that arrived as another's import is
+        // the same module when asked for as a root. Inline code is not
+        // shared, as each inline script is its own module under the page's URL.
+        if code.is_none() {
+            let known = shared.modules_by_url.borrow().get(url).copied();
+            if let Some(id) = known {
+                return Ok(id);
+            }
+        }
         let source = match code {
             Some(code) => ModuleSource { module_type: ModuleType::JavaScript, code: ModuleSourceCode::String(code.into()), module_url_found: None },
             None => {
