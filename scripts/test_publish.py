@@ -75,6 +75,15 @@ class Annotations(unittest.TestCase):
         self.assertEqual(got["org.opencontainers.image.licenses"], "curl")
         self.assertNotIn("run.eryx.command.names", got)
 
+    def test_features_only_when_some_are_needed(self):
+        def features(provenance):
+            got = publish.annotations(provenance, {"version": "1.0.0-r.1"}, ("eryx", "y"), "r", "t", "e")
+            return got.get("run.eryx.command.features")
+        self.assertEqual(features({**PROVENANCE, "features": ["cm-async", "cm-threading"]}),
+                         "cm-async,cm-threading")
+        self.assertIsNone(features({**PROVENANCE, "features": []}))
+        self.assertIsNone(features(PROVENANCE))
+
     def test_provenance_must_have_the_eryx_build_fields(self):
         for field in ["eryx_build", "imports"]:
             provenance = {k: v for k, v in PROVENANCE.items() if k != field}

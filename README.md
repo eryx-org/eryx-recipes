@@ -182,6 +182,7 @@ It annotates the manifest from the build's `provenance.json`:
 | `run.eryx.command.upstream` | `<repo>@<commit>`, or `<url>#sha256:<digest>` for an archive |
 | `run.eryx.command.eryx-build` | the eryx-build version and the eryx commit it was installed from (`0.15.1+<eryx_rev>`) |
 | `run.eryx.command.wit` | the WIT packages it imports, with versions (`wasi:cli@0.2.12,...`) |
+| `run.eryx.command.features` | the component-model proposals a host must turn on to load it, beyond its imports (`cm-async,cm-threading` for pnpm), from its `provenance.json`. Absent when it needs none |
 | `run.eryx.command.names` | for a multicall command, every name it answers to (`names` in its `publish.toml`) |
 
 `commands.lock`, in wkg.lock's format, lists every published version with its layer digest. eryx's own `commands.lock` copies its pins from it.

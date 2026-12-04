@@ -60,8 +60,9 @@ wasi_sdk_version = "wasi-sdk-34"
 # every build system's flags and whose exit-code shim also replaces `_exit`
 # (gzip relies on both), and eryx-org/eryx#1299, whose Rust lane builds a
 # `[build] threads` manifest for wasm32-wasip3 with cooperative threads
-# (pnpm).
-eryx_rev = "f65bae899a2be4cf58df6c2dd2f5b35a4208bb82"
+# (pnpm), and eryx-org/eryx#1301, whose provenance.json lists the
+# component-model features a command needs (`run.eryx.command.features`).
+eryx_rev = "e6a020b7d611bb714a648a5f8d6dc4892fd8dffd"
 # The eryx commit the wheels (wheels/) build and are verified against: its
 # mise.toml's wasi-sdk sets their ABI (`cp314-wasip2-sdk<N>`), and its
 # libpython and runtime are what they link to and load in. A pin of its own,

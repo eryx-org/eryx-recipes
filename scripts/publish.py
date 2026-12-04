@@ -777,6 +777,11 @@ def annotations(provenance: dict, entry: dict, key: tuple[str, str], revision: s
     }
     if entry.get("names"):
         result["run.eryx.command.names"] = ",".join(entry["names"])
+    # The component-model proposals a host must turn on to load it, which its
+    # imports don't say (eryx-org/eryx#1301): `cm-threading` for pnpm. None
+    # needed is no annotation, as is an eryx-build that couldn't tell.
+    if provenance.get("features"):
+        result["run.eryx.command.features"] = ",".join(provenance["features"])
     return result
 
 
