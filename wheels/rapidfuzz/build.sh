@@ -29,7 +29,12 @@ export LDFLAGS="$LDFLAGS $build/no-exceptions.o"
 # wasi.patch turns off LTO (wasi-sdk's would link a static libc) and
 # Taskflow (threads) for WASI. RAPIDFUZZ_BUILD_EXTENSION (in recipe.toml) makes a failed C++ build fail
 # instead of producing a pure-Python wheel.
+#
+# Not stripped on install (scikit-build-core's default): CMake strips with
+# the wasi-sdk's llvm-strip, which since wasi-sdk-34 (LLVM 23) also drops the
+# dylink.0 section that makes a module a shared library eryx can link.
 python -m pip wheel --no-deps --no-build-isolation -w "$WHEEL_DIR" . \
     -Cbuild-dir="$build/cmake" \
+    -Cinstall.strip=false \
     -Ccmake.define.CMAKE_TOOLCHAIN_FILE="$WASI_SDK_PATH/share/cmake/wasi-sdk-p2.cmake" \
     -Ccmake.define.Python_INCLUDE_DIR="$SYSROOT/include/python3.14"

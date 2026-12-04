@@ -1,7 +1,7 @@
 name: Wheels toolchain
 description: >-
   What wheels/build.py needs to build and verify recipes: uv, eryx at
-  mise.toml's eryx_rev (scratch/eryx, its mise.toml and libpython), eryx's
+  mise.toml's wheels_eryx_rev (scratch/eryx, its mise.toml and libpython), eryx's
   wasi-sdk, the sysroot and scratch/tools/bin/eryx-precompile. The steps
   that build need WASI_SDK_PATH and SYSROOT set from its outputs.
 outputs:

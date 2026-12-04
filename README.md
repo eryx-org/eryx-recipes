@@ -5,7 +5,7 @@ Recipes for building third-party software for [eryx](https://github.com/eryx-org
 - **Commands** (`clis/`, the rest of this README): CLI tools for eryx shell sandboxes (ripgrep, jq, curl, gh, git, ...) as WASI components, published to an OCI registry.
 - **Wheels** (`wheels/`, see [its README](wheels/README.md)): Python packages with native code (numpy, pandas, pydantic-core, ...) as WASI wheels, published to a pip index at `https://wheels.eryx.run`.
 
-Both build against eryx at `mise.toml`'s `eryx_rev`.
+Commands build with eryx-build at `mise.toml`'s `eryx_rev`; wheels build and are verified against eryx at its `wheels_eryx_rev`.
 
 ## Using them
 
@@ -28,8 +28,8 @@ eryx's book covers [running them in a sandbox](https://docs.eryx.run/latest/book
 ```sh
 pip download --dest wheels --only-binary :all: \
     --python-version 3.14 --implementation cp --abi cp314 \
-    --platform wasi_0_0_0_wasm32 --platform any \
-    --extra-index-url https://wheels.eryx.run/cp314-wasip2-sdk33/simple/ \
+    --platform wasip2_sdk34_wasm32 --platform any \
+    --extra-index-url https://wheels.eryx.run/cp314-wasip2-sdk34/simple/ \
     numpy
 ```
 
@@ -182,6 +182,7 @@ It annotates the manifest from the build's `provenance.json`:
 | `run.eryx.command.upstream` | `<repo>@<commit>`, or `<url>#sha256:<digest>` for an archive |
 | `run.eryx.command.eryx-build` | the eryx-build version and the eryx commit it was installed from (`0.15.1+<eryx_rev>`) |
 | `run.eryx.command.wit` | the WIT packages it imports, with versions (`wasi:cli@0.2.12,...`) |
+| `run.eryx.command.features` | the component-model proposals a host must turn on to load it, beyond its imports (`cm-async,cm-threading` for pnpm), from its `provenance.json`. Absent when it needs none |
 | `run.eryx.command.names` | for a multicall command, every name it answers to (`names` in its `publish.toml`) |
 
 `commands.lock`, in wkg.lock's format, lists every published version with its layer digest. eryx's own `commands.lock` copies its pins from it.
