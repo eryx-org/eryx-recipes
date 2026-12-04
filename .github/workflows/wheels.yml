@@ -1,11 +1,11 @@
 name: Wheels
 
 # Builds the recipes in wheels/ for eryx's WASI and tests them in eryx, against
-# eryx at mise.toml's eryx_rev (`mise run fetch-eryx`). On main, the wheels are
+# eryx at mise.toml's wheels_eryx_rev (`mise run fetch-eryx`). On main, the wheels are
 # published to the wheels bucket (R2, public at https://wheels.eryx.run), where
 # eryx-run's builders install them and pip can (its simple index). Only
 # main's runs get the bucket's write key (the wheels environment), so a PR's
-# recipe, which runs its own build code, never sees it. Rebuilt when eryx_rev
+# recipe, which runs its own build code, never sees it. Rebuilt when wheels_eryx_rev
 # moves to an eryx whose libpython or wasi-sdk changed, as those are what
 # wheels link to.
 on:
@@ -101,7 +101,7 @@ jobs:
       # built, a recipe others build against (numpy for pandas) rebuilds
       # them too, and one that failed to build is retried. Builds are
       # reproducible, so a change that leaves a recipe's inputs alone (most
-      # eryx_rev bumps, a tool bump in mise.toml) builds nothing
+      # wheels_eryx_rev bumps, a tool bump in mise.toml) builds nothing
       - id: list
         run: |
           mapfile -t names < <(for recipe in wheels/*/recipe.toml; do basename "$(dirname "$recipe")"; done)
