@@ -25,7 +25,7 @@ version = "0.63.0"
 # Inspects built components (the C and Go lanes, smoke checks). The same
 # version as eryx's.
 [tools."cargo:wasm-tools"]
-version = "1.263.0"
+version = "1.264.0"
 
 # The commands' third-party notices. 0.9 knows wasm32-wasip3.
 [tools."cargo:cargo-about"]
