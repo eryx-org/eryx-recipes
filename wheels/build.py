@@ -48,7 +48,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 RECIPES = REPO / "wheels"
-# eryx at mise.toml's eryx_rev, as `mise run fetch-eryx` leaves it: its
+# eryx at mise.toml's wheels_eryx_rev, as `mise run fetch-eryx` leaves it: its
 # mise.toml (the wasi-sdk version) and the libpython wheels link to
 ERYX = REPO / "scratch/eryx"
 

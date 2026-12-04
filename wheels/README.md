@@ -2,8 +2,8 @@
 
 PyPI has no WebAssembly builds of packages with native code (C, C++, Rust),
 so eryx can't install them from there. This directory has a recipe for each
-one we build for eryx's WASI, against eryx at `mise.toml`'s `eryx_rev` (the
-same pin as the commands). CI (`.github/workflows/wheels.yml`) builds the
+one we build for eryx's WASI, against eryx at `mise.toml`'s `wheels_eryx_rev`
+(a pin of its own: the commands build with eryx-build at `eryx_rev`). CI (`.github/workflows/wheels.yml`) builds the
 recipes a PR changes and tests them in eryx, and on `main` publishes them to
 `https://wheels.eryx.run`. eryx-run's builders install them in place of
 PyPI's wheels: a requirement on `markupsafe`, or on a package that needs it,
@@ -85,7 +85,7 @@ configured out.
 ```sh
 mise run fetch-eryx                      # eryx's mise.toml and libpython, into scratch/eryx
 mise run install-eryx-precompile         # for verify; a while, cold
-export WASI_SDK_PATH=$(mise where github:WebAssembly/wasi-sdk@wasi-sdk-33)
+export WASI_SDK_PATH=$(mise where github:WebAssembly/wasi-sdk@wasi-sdk-34)   # eryx's, at wheels_eryx_rev
 wheels/sysroot.sh /tmp/sysroot           # once; about 5 minutes
 wheels/build.py build wheels/markupsafe --sysroot /tmp/sysroot --out /tmp/wheels
 wheels/build.py verify /tmp/wheels/markupsafe-*.whl wheels/markupsafe
@@ -157,7 +157,7 @@ minutes; `index.json` isn't cached, so builders see a publish at once.
 Each wheel's entry also has a hash of what it was built from (`inputs` in
 `build.py`: the recipe and its `native_requires`, `build.py`, the sysroot's
 inputs and the ABI), and CI builds only recipes whose inputs aren't listed
-(`build.py unpublished`), so an `eryx_rev` or workflow bump that changes none
+(`build.py unpublished`), so a `wheels_eryx_rev` or workflow bump that changes none
 of them builds nothing. A rebuild of the same version replaces it (and as builds
 are reproducible, with the same file unless its inputs changed); older versions stay listed, so
 environments locked to them still rebuild, and new resolves are pinned to
@@ -188,7 +188,7 @@ path instead. It's `cp314-wasip2-sdk<N>` (`abi()`):
 eryx-run's builders install builds for their own `native::ABI`, which reads
 the same version from its eryx submodule; its CI fails if the index has no
 builds for it, so an eryx-run whose eryx moved to a new wasi-sdk before
-`eryx_rev` here did finds out. Change `ABI_PREFIX` in `build.py`, and the
+`wheels_eryx_rev` here did finds out. Change `ABI_PREFIX` in `build.py`, and the
 prefix in eryx-run's `native.rs`, if eryx's guest libraries change
 incompatibly some other way.
 

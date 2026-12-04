@@ -62,6 +62,14 @@ wasi_sdk_version = "wasi-sdk-34"
 # `[build] threads` manifest for wasm32-wasip3 with cooperative threads
 # (pnpm).
 eryx_rev = "f65bae899a2be4cf58df6c2dd2f5b35a4208bb82"
+# The eryx commit the wheels (wheels/) build and are verified against: its
+# mise.toml's wasi-sdk sets their ABI (`cp314-wasip2-sdk<N>`), and its
+# libpython and runtime are what they link to and load in. A pin of its own,
+# so moving it for the wheels doesn't rebuild every command, and moving
+# eryx_rev for eryx-build doesn't rebuild every wheel. eryx-org/eryx#1300's
+# branch, whose runtime is built with wasi-sdk-34.
+# TODO(#102): move to #1300's merge commit on main once it merges.
+wheels_eryx_rev = "fa5b73676e1cb265a8abe0fc0b5a73ec24a362df"
 # The eryx commit coreutils' recipe (clis/coreutils.toml and its uucore patch)
 # is fetched from: eryx keeps building it for its embedded coreutils, and we
 # publish the same build. `mise run bump-coreutils` moves it.
@@ -86,23 +94,23 @@ echo "{{vars.eryx_rev}}" > scratch/tools/eryx-rev
 """
 
 [tasks.fetch-eryx]
-description = "Fetch what the wheels build against from eryx-org/eryx at vars.eryx_rev into scratch/eryx: its mise.toml (the wasi-sdk version, so the ABI) and libpython"
+description = "Fetch what the wheels build against from eryx-org/eryx at vars.wheels_eryx_rev into scratch/eryx: its mise.toml (the wasi-sdk version, so the ABI) and libpython"
 run = """
 #!/usr/bin/env bash
 set -euo pipefail
 cd scratch 2>/dev/null || { mkdir scratch && cd scratch; }
-if [ "$(cat eryx/rev 2>/dev/null)" = "{{vars.eryx_rev}}" ]; then
+if [ "$(cat eryx/rev 2>/dev/null)" = "{{vars.wheels_eryx_rev}}" ]; then
     exit 0
 fi
 for f in mise.toml crates/eryx-runtime/libs/libpython3.14.so.zst; do
     mkdir -p "eryx/$(dirname "$f")"
-    curl -fsSL -o "eryx/$f" "https://raw.githubusercontent.com/eryx-org/eryx/{{vars.eryx_rev}}/$f"
+    curl -fsSL -o "eryx/$f" "https://raw.githubusercontent.com/eryx-org/eryx/{{vars.wheels_eryx_rev}}/$f"
 done
-echo "{{vars.eryx_rev}}" > eryx/rev
+echo "{{vars.wheels_eryx_rev}}" > eryx/rev
 """
 
 [tasks.install-eryx-precompile]
-description = "Install eryx-precompile from eryx-org/eryx at vars.eryx_rev into scratch/tools, for verifying wheels in eryx"
+description = "Install eryx-precompile from eryx-org/eryx at vars.wheels_eryx_rev into scratch/tools, for verifying wheels in eryx"
 # BOOTSTRAP lets eryx build without a runtime.cwasm: --preinit builds the
 # runtime from the guest libraries committed at that commit
 env = { ERYX_PRECOMPILE_BOOTSTRAP = "1" }
@@ -110,12 +118,12 @@ run = """
 #!/usr/bin/env bash
 set -euo pipefail
 BIN=scratch/tools/bin/eryx-precompile
-if [ -x "$BIN" ] && [ "$(cat scratch/tools/eryx-precompile-rev 2>/dev/null)" = "{{vars.eryx_rev}}" ]; then
+if [ -x "$BIN" ] && [ "$(cat scratch/tools/eryx-precompile-rev 2>/dev/null)" = "{{vars.wheels_eryx_rev}}" ]; then
     exit 0
 fi
 cargo install --locked --quiet --root scratch/tools \
-    --git https://github.com/eryx-org/eryx --rev "{{vars.eryx_rev}}" eryx-precompile
-echo "{{vars.eryx_rev}}" > scratch/tools/eryx-precompile-rev
+    --git https://github.com/eryx-org/eryx --rev "{{vars.wheels_eryx_rev}}" eryx-precompile
+echo "{{vars.wheels_eryx_rev}}" > scratch/tools/eryx-precompile-rev
 """
 
 [tasks.install-license-classifier]

@@ -5,7 +5,7 @@ Recipes for building third-party software for [eryx](https://github.com/eryx-org
 - **Commands** (`clis/`, the rest of this README): CLI tools for eryx shell sandboxes (ripgrep, jq, curl, gh, git, ...) as WASI components, published to an OCI registry.
 - **Wheels** (`wheels/`, see [its README](wheels/README.md)): Python packages with native code (numpy, pandas, pydantic-core, ...) as WASI wheels, published to a pip index at `https://wheels.eryx.run`.
 
-Both build against eryx at `mise.toml`'s `eryx_rev`.
+Commands build with eryx-build at `mise.toml`'s `eryx_rev`; wheels build and are verified against eryx at its `wheels_eryx_rev`.
 
 ## Using them
 
