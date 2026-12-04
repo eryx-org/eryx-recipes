@@ -66,10 +66,9 @@ eryx_rev = "f65bae899a2be4cf58df6c2dd2f5b35a4208bb82"
 # mise.toml's wasi-sdk sets their ABI (`cp314-wasip2-sdk<N>`), and its
 # libpython and runtime are what they link to and load in. A pin of its own,
 # so moving it for the wheels doesn't rebuild every command, and moving
-# eryx_rev for eryx-build doesn't rebuild every wheel. eryx-org/eryx#1300's
-# branch, whose runtime is built with wasi-sdk-34.
-# TODO(#102): move to #1300's merge commit on main once it merges.
-wheels_eryx_rev = "fa5b73676e1cb265a8abe0fc0b5a73ec24a362df"
+# eryx_rev for eryx-build doesn't rebuild every wheel. eryx-org/eryx#1300,
+# whose runtime is built with wasi-sdk-34.
+wheels_eryx_rev = "e6a020b7d611bb714a648a5f8d6dc4892fd8dffd"
 # The eryx commit coreutils' recipe (clis/coreutils.toml and its uucore patch)
 # is fetched from: eryx keeps building it for its embedded coreutils, and we
 # publish the same build. `mise run bump-coreutils` moves it.
