@@ -722,9 +722,8 @@ def check_manual():
             errors.append(f"{c['name']}: scripts/bootstrap-go-wasip3.sh builds {go_fork_commit()}, not {c['go_fork_commit']}; update the entry")
         if "go_fork_commit" in c and not c["version"].startswith(f"{go_bootstrap_var('GO_WASIP3_REF')} "):
             errors.append(f"{c['name']}: scripts/bootstrap-go-wasip3.sh builds {go_bootstrap_var('GO_WASIP3_REF')}, not {c['version']}; update the entry")
-        for field, var in (("wasi_sdk", "wasi_sdk_version"), ("wasi_sdk_threads", "wasi_sdk_threads_version")):
-            if field in c and c[field] != mise["vars"][var]:
-                errors.append(f"{c['name']}: mise.toml pins {mise['vars'][var]} ({var}), not {c[field]}; update the entry")
+        if "wasi_sdk" in c and c["wasi_sdk"] != mise["vars"]["wasi_sdk_version"]:
+            errors.append(f"{c['name']}: mise.toml pins {mise['vars']['wasi_sdk_version']}, not {c['wasi_sdk']}; update the entry")
 
     for name in sorted(PUBLISHED):
         m = manifest(name)

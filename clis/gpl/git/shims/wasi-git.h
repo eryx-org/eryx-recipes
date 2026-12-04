@@ -18,6 +18,10 @@ int execl(const char *path, const char *arg, ...);
 int execlp(const char *file, const char *arg, ...);
 int pipe(int fds[2]);
 int kill(pid_t pid, int sig);
+/* wasi-libc has its own dup and dup2 since wasi-sdk-34; git's go to these
+ * instead, which know the pipes' virtual descriptors (wasi-pipes.c). */
+#define dup wasi_git_dup
+#define dup2 wasi_git_dup2
 int dup(int fd); int dup2(int fd, int fd2);
 mode_t umask(mode_t m);
 unsigned alarm(unsigned s);

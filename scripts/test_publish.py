@@ -323,15 +323,13 @@ class CheckVersions(ScratchRepo):
         # curl's lane uses the WASI SDK too.
         self.assertEqual(sorted(p.split(":")[1] for p in self.problems()), ["curl", "sd"])
 
-    def test_a_recipe_with_threads_pins_its_own_wasi_sdk(self):
-        mise = (self.MISE % "aaa").replace("wasi_sdk_version", 'wasi_sdk_threads_version = "wasi-sdk-34", wasi_sdk_version')
-        self.write("mise.toml", mise)
+    def test_a_recipe_with_threads_pins_the_wasi_sdk(self):
+        # A Rust recipe's lane doesn't use the SDK, but one with threads does.
         self.append("clis/sd/sd.toml", "threads = true\n")
         self.rebase_here()
-        self.write("mise.toml", mise.replace('"wasi-sdk-34"', '"wasi-sdk-35"'))
+        self.write("mise.toml", (self.MISE % "aaa").replace("wasi-sdk-33", "wasi-sdk-34"))
         self.commit()
-        # Not curl, whose lane uses the other one.
-        self.assertEqual([p.split(":")[1] for p in self.problems()], ["sd"])
+        self.assertEqual(sorted(p.split(":")[1] for p in self.problems()), ["curl", "sd"])
 
     def test_its_files_need_a_new_revision(self):
         self.write("scripts/extra.sh", "echo 1\n")

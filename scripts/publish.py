@@ -134,7 +134,7 @@ LANE_PINS = {
 }
 # What a Rust recipe with `[build] threads` adds to its lane's: the WASI SDK
 # whose cooperative-threads sysroot it links (eryx-build's Rust lane).
-THREADS_PINS = [("vars", "wasi_sdk_threads_version")]
+THREADS_PINS = [("vars", "wasi_sdk_version")]
 # The wasmtime that compiles a manifest's `[cwasm]` (eryx-build's
 # compile_cwasm runs mise's): a pin of every command with one.
 CWASM_PINS = [("tools", "aqua:bytecodealliance/wasmtime")]

@@ -219,11 +219,11 @@ jobs:
       - if: matrix.wasi_sdk && steps.cache.outputs.cache-hit != 'true'
         run: mise run ensure-wasi-sdk
       # A command with `[build] threads` (pnpm) builds for wasm32-wasip3,
-      # against the cooperative-threads sysroot of a WASI SDK of its own.
+      # against the WASI SDK's cooperative-threads sysroot.
       - if: matrix.threads && steps.cache.outputs.cache-hit != 'true'
         run: |
           rustup target add wasm32-wasip3
-          mise run ensure-wasi-sdk -- threads
+          mise run ensure-wasi-sdk
       - if: steps.cache.outputs.cache-hit != 'true'
         run: mise run build-cli -- "$CLI"
         env:
