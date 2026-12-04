@@ -45,7 +45,9 @@ version = "1.4.0"
 # The WASI SDK isn't in [tools]: on PATH it breaks host compilation (Rust
 # picks up wasm clang for proc-macro builds), so builds install it on demand.
 [vars]
-wasi_sdk_version = "wasi-sdk-33"
+# wasi-sdk-34 is the first with the cooperative-threads sysroot a Rust recipe
+# with `[build] threads` (pnpm) links, and builds Rust 1.100's own wasi-libc.
+wasi_sdk_version = "wasi-sdk-34"
 # The eryx commit whose eryx-build builds the commands, and whose WIT
 # (wit/process.wit) git is built against. Until eryx-build is on crates.io
 # (eryx-org/eryx#997) it's installed from git at this commit. It needs to be
@@ -56,8 +58,10 @@ wasi_sdk_version = "wasi-sdk-33"
 # `std_tool` and Go-lane `[build] wit` build Go's own commands (go and its
 # tools), and eryx-org/eryx#1271, whose C lane substitutes `{dep:...}` in
 # every build system's flags and whose exit-code shim also replaces `_exit`
-# (gzip relies on both).
-eryx_rev = "ff63bf306bef4b1cc26cf616b333b6a52448a649"
+# (gzip relies on both), and eryx-org/eryx#1299, whose Rust lane builds a
+# `[build] threads` manifest for wasm32-wasip3 with cooperative threads
+# (pnpm).
+eryx_rev = "f65bae899a2be4cf58df6c2dd2f5b35a4208bb82"
 # The eryx commit coreutils' recipe (clis/coreutils.toml and its uucore patch)
 # is fetched from: eryx keeps building it for its embedded coreutils, and we
 # publish the same build. `mise run bump-coreutils` moves it.
@@ -195,8 +199,8 @@ curl -fsSL "https://raw.githubusercontent.com/eryx-org/eryx/{{vars.eryx_rev}}/cr
 """
 
 [tasks.ensure-rust-src]
-description = "Install rust-src and the wasm32-wasip2 target, which the notices read the standard library and its wasi-libc from"
-run = "rustup component add rust-src && rustup target add wasm32-wasip2"
+description = "Install rust-src and the wasm32-wasip2 and wasm32-wasip3 targets, which the notices read the standard library and its wasi-libc from"
+run = "rustup component add rust-src && rustup target add wasm32-wasip2 wasm32-wasip3"
 
 [tasks.notices]
 description = "Write built commands' notices. Usage: mise run notices -- OUTDIR NAME..."

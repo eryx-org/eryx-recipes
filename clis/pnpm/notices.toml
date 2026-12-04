@@ -1,0 +1,19 @@
+[[component]]
+name = "pnpm"
+version = "12.26.0 (efe9d4f9)"
+license = "MIT"
+url = "https://github.com/pnpm/pnpm/tree/efe9d4f9042f73c46217a1810ea246d625d670c1"
+files = ["clis/pnpm/licenses/pnpm-LICENSE"]
+cli = "clis/pnpm/pnpm.toml"
+cli_commit = "efe9d4f9042f73c46217a1810ea246d625d670c1"
+
+[[component]]
+name = "SQLite (bundled in libsqlite3-sys 0.40.0)"
+version = "3.54.1"
+# pnpm's store index: the libsqlite3-sys crate (MIT, listed with the crates)
+# compiles the SQLite amalgamation it bundles into pnpm. Public domain; this
+# is the blessing its source carries in place of a licence. Update it with
+# libsqlite3-sys in pnpm's Cargo.lock (its sqlite3/sqlite3.h has the version).
+license = "blessing"
+url = "https://www.sqlite.org/"
+files = ["clis/pnpm/licenses/sqlite-blessing.txt"]

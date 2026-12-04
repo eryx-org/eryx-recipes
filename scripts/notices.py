@@ -69,6 +69,10 @@ FEATURE_FLAGS = {"--no-default-features", "--all-features", "--features"}
 LANE_ENTRIES = {
     "c": ["wasi-libc (WASI SDK)", "LLVM compiler-rt builtins (WASI SDK)"],
     "rust": ["wasi-libc (Rust's wasm targets)", "The Rust standard library"],
+    # A Rust command with `[build] threads` (publish.lane): rustc links the
+    # WASI SDK's cooperative-threads wasi-libc, through its clang with
+    # -nodefaultlibs, so not its compiler-rt.
+    "rust-threads": ["wasi-libc (WASI SDK, cooperative threads)", "The Rust standard library"],
     "go": ["The Go standard library (wasip3 fork)"],
 }
 
@@ -78,8 +82,8 @@ LANE_ENTRIES = {
 GO_ENV = {"GOOS": "wasip3", "GOARCH": "wasm32"}
 GO_BOOTSTRAP = ROOT / "scripts" / "bootstrap-go-wasip3.sh"
 
-# The target every Rust command is built for (eryx-build's Rust lane).
-RUST_TARGET = "wasm32-wasip2"
+# The targets Rust commands are built for (eryx-build's Rust lane), by lane.
+RUST_TARGETS = {"rust": "wasm32-wasip2", "rust-threads": "wasm32-wasip3"}
 
 # Source files named like licences (go-openapi/spec's license.go) are code, not licence text.
 LICENCE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|UNLICENSE|NOTICE|COPYRIGHT)(?!.*\.(go|rs|c|h|py|js|s)$)", re.I)
@@ -111,8 +115,8 @@ def components():
 
 def listing(name):
     """The notice entries that go in command `name`'s notices."""
-    lang = manifest(name)["lang"]
-    return [c for c in components() if publish.lists(c, name, lang)]
+    lane = publish.lane(manifest(name))
+    return [c for c in components() if publish.lists(c, name, lane)]
 
 
 def pinned_cargo_about():
@@ -430,7 +434,7 @@ def cli_about_args(artifact, required):
     for flag in flags:
         if flag.startswith("--") and flag not in FEATURE_FLAGS:
             sys.exit(f"{artifact}: cargo flag {flag} in {COMMANDS[artifact]} isn't one cargo-about takes")
-    return ["-m", str(cargo_toml), "--target", "wasm32-wasip2", *flags]
+    return ["-m", str(cargo_toml), "--target", RUST_TARGETS[publish.lane(manifest)], *flags]
 
 
 def manual_section(artifact, sbom=None):
@@ -642,7 +646,6 @@ def generate(outdir, names):
             sys.exit(f"{name} isn't published yet (UNPUBLISHED), so it has no complete notices")
         path = outdir / f"{name}.notices.md"
         m = manifest(name)
-        lang = m["lang"]
         source = m["source"]
         # The command itself, as published (its publish.toml version and
         # the component built); what it statically links ([[deps]]) is in
@@ -658,8 +661,9 @@ def generate(outdir, names):
         with component.open("rb") as f:
             tool["checksums"] = [{"algorithm": "SHA256", "checksumValue": hashlib.file_digest(f, "sha256").hexdigest()}]
         sbom = [tool]
-        if lang not in LANE_ENTRIES:
-            sys.exit(f"{name}: no notices for the {lang} lane (LANE_ENTRIES)")
+        lane = publish.lane(m)
+        if lane not in LANE_ENTRIES:
+            sys.exit(f"{name}: no notices for the {lane} lane (LANE_ENTRIES)")
         args = cli_about_args(name, required=True)
         if manifest(name)["lang"] == "go":
             path.write_text("# Third-party notices\n")
@@ -670,7 +674,7 @@ def generate(outdir, names):
             path.write_text("# Third-party notices\n")
         else:
             run(["cargo", "fetch", "--locked", "--manifest-path", args[args.index("-m") + 1]])
-            if not cargo_about(args, path, name, sbom=sbom) or not std_section(path, STABLE, [RUST_TARGET], sbom):
+            if not cargo_about(args, path, name, sbom=sbom) or not std_section(path, STABLE, [RUST_TARGETS[lane]], sbom):
                 failed.append(name)
                 continue
         with path.open("a") as f:
@@ -724,19 +728,20 @@ def check_manual():
     for name in sorted(PUBLISHED):
         m = manifest(name)
         path = COMMANDS[name]
-        listed = [c for c in comps if publish.lists(c, name, m["lang"])]
+        lane = publish.lane(m)
+        listed = [c for c in comps if publish.lists(c, name, lane)]
         notices = f"{publish.command_dir(publish.find_command(ROOT, name)[0])}/{publish.NOTICES}"
         if not any(c.get("cli") == path and "cli_dep" not in c for c in listed):
             errors.append(f"{name}: no {notices} entry for the tool ({path})")
         for dep in m.get("deps", []):
             if not any(c.get("cli") == path and c.get("cli_dep") == dep["name"] for c in listed):
                 errors.append(f"{name}: no {notices} entry for its dependency {dep['name']} ({path})")
-        if m["lang"] not in LANE_ENTRIES:
-            errors.append(f"{name}: no notices for the {m['lang']} lane (LANE_ENTRIES)")
+        if lane not in LANE_ENTRIES:
+            errors.append(f"{name}: no notices for the {lane} lane (LANE_ENTRIES)")
             continue
-        for entry in LANE_ENTRIES[m["lang"]]:
+        for entry in LANE_ENTRIES[lane]:
             if not any(c["name"] == entry for c in listed):
-                errors.append(f"{name}: the {m['lang']} lane's {entry!r} entry doesn't list it")
+                errors.append(f"{name}: the {lane} lane's {entry!r} entry doesn't list it")
     return errors
 
 

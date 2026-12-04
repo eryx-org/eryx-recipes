@@ -34,32 +34,35 @@
 
 [[component]]
 name = "wasi-libc (WASI SDK)"
-version = "wasi-sdk-33 (161b3195)"
+version = "wasi-sdk-34 (2e6fb9d8)"
 license = "Apache-2.0 WITH LLVM-exception AND Apache-2.0 AND MIT AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0"
-url = "https://github.com/WebAssembly/wasi-libc/tree/161b3195fc2558d2b1ba3eb9ffae3b2b47407623"
+url = "https://github.com/WebAssembly/wasi-libc/tree/2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13"
 # The C lane builds against the WASI SDK's sysroot. wasi-libc itself (its
 # LICENSE lists the parts it derives from), the musl code in it, cloudlibc
-# and musl-fts; dlmalloc is CC0. As eryx's entry for the same SDK.
+# and musl-fts; dlmalloc is CC0. wasi-sdk-34's VERSION file names the
+# commit, the same one Rust 1.100.1's wasip2 wasi-libc is built from.
 files = [
     "third_party/licenses/wasi-libc-LICENSE",
     "third_party/licenses/wasi-libc-LICENSE-APACHE-LLVM",
     "third_party/licenses/wasi-libc-LICENSE-APACHE",
     "third_party/licenses/wasi-libc-LICENSE-MIT",
-    "third_party/licenses/wasi-libc-musl-COPYRIGHT",
+    "third_party/licenses/wasi-libc-wasi-sdk-34-musl-COPYRIGHT",
     "third_party/licenses/wasi-libc-cloudlibc-LICENSE",
     "third_party/licenses/wasi-libc-musl-fts-COPYING",
 ]
-wasi_sdk = "wasi-sdk-33"
+wasi_sdk = "wasi-sdk-34"
 lanes = ["c"]
 
 [[component]]
 name = "LLVM compiler-rt builtins (WASI SDK)"
-version = "wasi-sdk-33 (llvm-project 4434dabb)"
+version = "wasi-sdk-34 (llvm-project 895aa2c8)"
 license = "Apache-2.0 WITH LLVM-exception"
-url = "https://github.com/llvm/llvm-project/tree/4434dabb69916856b824f68a64b029c67175e532/compiler-rt"
-# clang links libclang_rt.builtins into every wasm program it builds.
+url = "https://github.com/llvm/llvm-project/tree/895aa2c896ada719451be2e3673c83da8ddf1141/compiler-rt"
+# clang links libclang_rt.builtins into every wasm program it builds. The
+# LLVM commit is the one wasi-sdk-34's VERSION file names; its LICENSE.TXT
+# is the same as wasi-sdk-33's.
 files = ["third_party/licenses/llvm-compiler-rt-LICENSE.TXT"]
-wasi_sdk = "wasi-sdk-33"
+wasi_sdk = "wasi-sdk-34"
 lanes = ["c"]
 
 [[component]]
@@ -88,6 +91,29 @@ sysroot_strings = { paths = ["lib/rustlib/wasm32-wasip2/lib/self-contained/libc.
 lanes = ["rust"]
 
 [[component]]
+name = "wasi-libc (WASI SDK, cooperative threads)"
+version = "wasi-sdk-34 (2e6fb9d8)"
+license = "Apache-2.0 WITH LLVM-exception AND Apache-2.0 AND MIT AND BSD-2-Clause AND BSD-3-Clause AND CC0-1.0"
+url = "https://github.com/WebAssembly/wasi-libc/tree/2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13"
+# What a Rust command with `[build] threads` (pnpm) links in place of the
+# wasi-libc Rust ships: the WASI SDK's build of it with cooperative threads
+# (share/wasi-sysroot/experimental-coop-threads), from the commit its VERSION
+# file names, which is the one Rust 1.100.1's is built from too. rustc links
+# it through the SDK's clang with -nodefaultlibs, so none of the SDK's
+# compiler-rt.
+files = [
+    "third_party/licenses/wasi-libc-LICENSE",
+    "third_party/licenses/wasi-libc-LICENSE-APACHE-LLVM",
+    "third_party/licenses/wasi-libc-LICENSE-APACHE",
+    "third_party/licenses/wasi-libc-LICENSE-MIT",
+    "third_party/licenses/wasi-libc-wasi-sdk-34-musl-COPYRIGHT",
+    "third_party/licenses/wasi-libc-cloudlibc-LICENSE",
+    "third_party/licenses/wasi-libc-musl-fts-COPYING",
+]
+wasi_sdk = "wasi-sdk-34"
+lanes = ["rust-threads"]
+
+[[component]]
 name = "The Rust standard library"
 version = "1.100.1 (20ddd017)"
 license = "(MIT OR Apache-2.0) AND Unicode-3.0"
@@ -104,7 +130,7 @@ files = [
     "third_party/licenses/rust-Unicode-3.0.txt",
 ]
 rust_toolchain = "1.100.1"
-lanes = ["rust"]
+lanes = ["rust", "rust-threads"]
 
 [[component]]
 name = "The Go standard library (wasip3 fork)"

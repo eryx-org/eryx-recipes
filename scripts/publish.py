@@ -18,13 +18,18 @@ section lists.
     publish.py matrix [--base REF]
         Print, for each lane, the commands CI builds, as a JSON list of
         {"cli": NAME} (plus "wasi_sdk": true for a command that pins the WASI
-        SDK its lane doesn't install), one `<lane>=<list>` line each, for
+        SDK its lane doesn't install, and "threads": true for a Rust one with
+        `[build] threads`), one `<lane>=<list>` line each, for
         $GITHUB_OUTPUT. Without --base, every command; with it, those whose
         directory or build inputs changed since REF, and every command when
         what they all share (DRIVER_FILES) changed.
 
     publish.py manifest NAME
         Print the path of command NAME's manifest.
+
+    publish.py lane MANIFEST
+        Print the lane the manifest at MANIFEST builds in: its `lang`, or
+        `rust-threads` for a Rust one with `[build] threads`.
 
     publish.py list
         Print every command's name and manifest.
@@ -127,6 +132,9 @@ LANE_PINS = {
           ("tools", "github:bytecodealliance/wit-bindgen")],
     "go": [("vars", "eryx_rev"), ("tools", "cargo:wasm-tools")],
 }
+# What a Rust recipe with `[build] threads` adds to its lane's: the WASI SDK
+# whose cooperative-threads sysroot it links (eryx-build's Rust lane).
+THREADS_PINS = [("vars", "wasi_sdk_version")]
 # The wasmtime that compiles a manifest's `[cwasm]` (eryx-build's
 # compile_cwasm runs mise's): a pin of every command with one.
 CWASM_PINS = [("tools", "aqua:bytecodealliance/wasmtime")]
@@ -261,9 +269,19 @@ def notice_components(root: Path) -> list[dict]:
     return found
 
 
-def lists(component: dict, name: str, lang: str) -> bool:
-    """Whether a notice entry goes in command `name`'s notices."""
-    return name in component.get("artifacts", []) or lang in component.get("lanes", [])
+def lane(manifest: dict) -> str:
+    """The lane a manifest builds in, for what it links: its `lang`, or
+    `rust-threads` for a Rust one with `[build] threads`, which links the
+    WASI SDK's cooperative-threads wasi-libc instead of the one Rust ships."""
+    if manifest["lang"] == "rust" and manifest.get("build", {}).get("threads"):
+        return "rust-threads"
+    return manifest["lang"]
+
+
+def lists(component: dict, name: str, lane: str) -> bool:
+    """Whether a notice entry goes in command `name`'s notices, `lane` being
+    its manifest's (see `lane`)."""
+    return name in component.get("artifacts", []) or lane in component.get("lanes", [])
 
 
 def upstream_from_ref(name: str, ref: str) -> str:
@@ -340,6 +358,8 @@ def build_inputs(root: Path, manifest_rel: str, manifest: dict) -> tuple[list[st
     lang = manifest["lang"]
     paths.update(LANE_FILES.get(lang, []))
     pins = LANE_PINS[lang]
+    if lane(manifest) == "rust-threads":
+        pins = pins + THREADS_PINS
     if manifest.get("cwasm", {}).get("enabled"):
         pins = pins + CWASM_PINS
     return sorted(paths), pins
@@ -387,7 +407,7 @@ def cache_key(root: Path, name: str) -> str:
     # Every command's smoke test runs under wasmtime, and a cached cwasm
     # only loads under the one that compiled it.
     pins = pins + entry_pins(entry) + NOTICE_PINS[manifest["lang"]] + CWASM_PINS
-    listed = [c for c in notice_components(root) if lists(c, name, manifest["lang"])]
+    listed = [c for c in notice_components(root) if lists(c, name, lane(manifest))]
     paths = set(paths) | set(NOTICE_FILES) | {f for c in listed for f in c.get("files", [])}
     files = {}
     for path in sorted(paths):
@@ -660,6 +680,10 @@ def matrix(root: Path, base: str | None) -> dict[str, list[dict]]:
         # A lane without the WASI SDK installs it only for these (find).
         if ("vars", "wasi_sdk_version") in entry_pins(entry):
             item["wasi_sdk"] = True
+        # And these the one with the cooperative-threads sysroot, and the
+        # wasm32-wasip3 Rust target.
+        if lane(manifest) == "rust-threads":
+            item["threads"] = True
         lanes[manifest["lang"]].append(item)
     return lanes
 
@@ -1065,6 +1089,8 @@ def main() -> int:
     lanes.add_argument("--base")
     finding = sub.add_parser("manifest")
     finding.add_argument("name")
+    laning = sub.add_parser("lane")
+    laning.add_argument("manifest", type=Path)
     sub.add_parser("list")
     checking = sub.add_parser("check-manifests")
     checking.add_argument("--eryx-build", type=Path, required=True)
@@ -1098,6 +1124,9 @@ def main() -> int:
         if args.command == "manifest":
             key, entry = find_command(ROOT, args.name)
             print(manifest_path(key, entry))
+            return 0
+        if args.command == "lane":
+            print(lane(tomllib.loads(args.manifest.read_text())))
             return 0
         if args.command == "list":
             for key, entry in sorted(commands(ROOT).items(), key=lambda item: item[0][1]):

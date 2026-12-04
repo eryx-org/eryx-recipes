@@ -323,6 +323,14 @@ class CheckVersions(ScratchRepo):
         # curl's lane uses the WASI SDK too.
         self.assertEqual(sorted(p.split(":")[1] for p in self.problems()), ["curl", "sd"])
 
+    def test_a_recipe_with_threads_pins_the_wasi_sdk(self):
+        # A Rust recipe's lane doesn't use the SDK, but one with threads does.
+        self.append("clis/sd/sd.toml", "threads = true\n")
+        self.rebase_here()
+        self.write("mise.toml", (self.MISE % "aaa").replace("wasi-sdk-33", "wasi-sdk-34"))
+        self.commit()
+        self.assertEqual(sorted(p.split(":")[1] for p in self.problems()), ["curl", "sd"])
+
     def test_its_files_need_a_new_revision(self):
         self.write("scripts/extra.sh", "echo 1\n")
         self.append("clis/sd/publish.toml", 'files = ["scripts/extra.sh"]\n')
@@ -577,6 +585,11 @@ class Matrix(ScratchRepo):
 
     def test_everything_without_a_base(self):
         self.assertEqual(self.lanes(base=False), {"rust": ["find", "sd"], "c": ["curl"], "go": []})
+        self.assertIn({"cli": "find", "wasi_sdk": True}, publish.matrix(self.root, None)["rust"])
+
+    def test_a_recipe_with_threads_is_marked(self):
+        self.append("clis/sd/sd.toml", "threads = true\n")
+        self.assertIn({"cli": "sd", "threads": True}, publish.matrix(self.root, None)["rust"])
         self.assertIn({"cli": "find", "wasi_sdk": True}, publish.matrix(self.root, None)["rust"])
 
     def test_a_command_whose_directory_or_inputs_changed(self):
