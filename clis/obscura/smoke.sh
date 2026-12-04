@@ -188,6 +188,17 @@ document.body.append(frame);
 HTML
 expect "$("${shoot[@]}" file:///data/pages.html --max-wait 10 --eval 'document.title')" "answer: true bundle"
 
+# Running out of memory is said on stderr, even when the page catches the
+# error and carries on, as a page usually does.
+cat > "$WORK/data/oom.html" <<'HTML'
+<!doctype html><script>
+try { const kept = []; for (;;) kept.push(new Array(1 << 20).fill(Math.random())); }
+catch (error) { document.title = 'caught ' + error; }
+</script>
+HTML
+expect "$(wasmtime run -W max-memory-size=268435456 --dir "$WORK/data::/data" "$OUT/component.wasm" \
+    fetch --quiet file:///data/oom.html --eval document.title 2>&1)" "the JavaScript engine ran out of memory"
+
 # A text dump leaves out what a browser running scripts never shows.
 cat > "$WORK/data/noscript.html" <<'HTML'
 <!doctype html><body><noscript><p>JavaScript is required</p></noscript><p>shown</p></body>

@@ -35,6 +35,8 @@
 #include <utility>
 #include <js/experimental/TypedData.h>
 #include <js/BuildId.h>
+#include <js/MemoryCallbacks.h>
+#include <cstdio>
 #include <js/Transcoding.h>
 #include <js/experimental/JSStencil.h>
 
@@ -190,6 +192,16 @@ bool smc_init(uint32_t heap_mb) {
   CX = JS_NewContext(size_t(heap_mb) * 1024 * 1024);
   if (!CX) return false;
   if (!js::UseInternalJobQueues(CX) || !JS::InitSelfHostedCode(CX)) return false;
+  // Said once, at the first failure: a page usually catches the exception
+  // it gets and carries on half drawn, so nothing else would say why.
+  JS::SetOutOfMemoryCallback(CX, [](JSContext *, void *) {
+    static bool said = false;
+    if (!said) {
+      said = true;
+      fputs("obscura: the JavaScript engine ran out of memory; the page may be incomplete. "
+            "Give the command more memory.\n", stderr);
+    }
+  }, nullptr);
   JS_SetGlobalJitCompilerOption(CX, JSJitCompilerOption::JSJITCOMPILER_PORTABLE_BASELINE_ENABLE, 1);
   JS_SetGlobalJitCompilerOption(CX, JSJitCompilerOption::JSJITCOMPILER_PORTABLE_BASELINE_WARMUP_THRESHOLD, 0);
   // The default quota is sized for a thread's default stack; ours is the
