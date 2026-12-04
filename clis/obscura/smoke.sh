@@ -188,6 +188,18 @@ document.body.append(frame);
 HTML
 expect "$("${shoot[@]}" file:///data/pages.html --max-wait 10 --eval 'document.title')" "answer: true bundle"
 
+# A burst of requests to one host waits its turn rather than opening a
+# socket each: under a low descriptor limit (as eryx's proxy sets one),
+# all 40 succeed.
+cat > "$WORK/data/burst.html" <<'HTML'
+<!doctype html><script>
+Promise.allSettled(Array.from({ length: 40 }, (_, i) => fetch('https://example.com/?' + i, { mode: 'no-cors' })))
+  .then((results) => { document.title = 'ok ' + results.filter((r) => r.status === 'fulfilled').length + '/40'; });
+</script>
+HTML
+expect "$(ulimit -n 40; wasmtime run -S inherit-network -S allow-ip-name-lookup --dir "$WORK/data::/data" "$OUT/component.wasm" \
+    fetch --quiet file:///data/burst.html --wait 8 --eval document.title)" "ok 40/40"
+
 # Running out of memory is said on stderr, even when the page catches the
 # error and carries on, as a page usually does.
 cat > "$WORK/data/oom.html" <<'HTML'

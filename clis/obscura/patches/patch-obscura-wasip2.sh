@@ -66,6 +66,12 @@
 #     frame's own realm, so a sandboxed frame the page can't read is covered
 #     too. Together these are what a Grafana Page, two sandboxed data:
 #     frames deep, needs.
+#   - obscura-requests.patch: at most six requests in flight per host, as
+#     browsers keep to over HTTP/1.1, the rest waiting their turn. Upstream
+#     starts every request at once, and inside eryx, whose proxy allows a
+#     command a bounded number of sockets, a page that starts dozens of
+#     chunk loads together had them fail with "No file descriptors
+#     available".
 #
 # It also replaces the Liberation fonts obscura embeds for screenshots.
 # obscura ships Liberation 1.07.4, which is under the Liberation Fonts
@@ -80,7 +86,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for patch in obscura-wasip2.patch obscura-lock.patch \
     obscura-text.patch obscura-css-color.patch obscura-canvas.patch \
     obscura-layout.patch obscura-web-api.patch obscura-fetch.patch \
-    obscura-mask.patch obscura-frames.patch; do
+    obscura-mask.patch obscura-frames.patch obscura-requests.patch; do
     if git apply --reverse --check "$HERE/$patch" 2>/dev/null; then
         echo "patch-obscura-wasip2: $patch is already applied"
     else
