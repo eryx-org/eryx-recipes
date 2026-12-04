@@ -1,0 +1,600 @@
+diff --git a/crates/obscura-browser/src/page.rs b/crates/obscura-browser/src/page.rs
+index 73c5515..2ab1318 100644
+--- a/crates/obscura-browser/src/page.rs
++++ b/crates/obscura-browser/src/page.rs
+@@ -3428,11 +3428,17 @@ impl Page {
+                     let _ = js.run_event_loop_until_quiescent(remaining, 150).await;
+                 }
+             }
++            // Frames are laid out at their owners' sizes; one that was resized
++            // gets another pass for its `resize` handlers and new layout.
++            #[cfg(feature = "render")]
++            let resized = self.js.as_mut().is_some_and(|js| js.sync_frame_viewports());
++            #[cfg(not(feature = "render"))]
++            let resized = false;
+             #[cfg(feature = "render")]
+             {
+                 self.queue_pending_render_resources();
+             }
+-            if !self.advance_frames().await {
++            if !self.advance_frames().await && !resized {
+                 break;
+             }
+         }
+@@ -3473,6 +3479,10 @@ impl Page {
+         // Their document scripts still run; only their own deferred work is
+         // left for a later settle.
+         self.advance_frames().await;
++        #[cfg(feature = "render")]
++        if let Some(js) = &mut self.js {
++            js.sync_frame_viewports();
++        }
+     }
+ 
+     /// Advance one wake-driven browser task for a continuously owned page.
+@@ -4461,6 +4471,9 @@ impl Page {
+             return 0;
+         }
+         let mut loaded = 0;
++        if let Some(js) = &self.js {
++            js.warm_frame_resources();
++        }
+         self.spawn_pending_render_resources();
+         let had_pending = self.has_pending_render_resources();
+         let deadline = tokio::time::Instant::now() + tokio::time::Duration::from_millis(max_ms);
+diff --git a/crates/obscura-cli/src/mask.rs b/crates/obscura-cli/src/mask.rs
+index f903fdf..08efa4b 100644
+--- a/crates/obscura-cli/src/mask.rs
++++ b/crates/obscura-cli/src/mask.rs
+@@ -48,12 +48,14 @@ fn parse_color(color: &str) -> anyhow::Result<[u8; 3]> {
+     }
+ }
+ 
+-/// The page script: every match's border box, and every descendant's (a
+-/// private container's overflowing content is private too), in viewport CSS
+-/// pixels, clipped to what is visible. It looks inside open shadow roots and
+-/// readable frames; a frame whose document it can't read is covered whole.
+-const REGIONS_SCRIPT: &str = r#"((selectors, required) => {
+-  const rects = [], counts = selectors.map(() => 0), invalid = new Set();
++/// The search, run in one document: every match's border box, and every
++/// descendant's (a private container's overflowing content is private too),
++/// in the top viewport's CSS pixels, offset by (ox, oy) and clipped to `clip`
++/// (the document's visible part). It looks inside open shadow roots, and
++/// reports the document's frames (by owner node and where they are) for the
++/// caller to search inside their own realms.
++const SEARCH_SCRIPT: &str = r#"((selectors, ox, oy, clip) => {
++  const rects = [], counts = selectors.map(() => 0), invalid = new Set(), frames = [];
+   const push = (r, ox, oy, clip) => {
+     const x0 = Math.max(r.left + ox, clip.x0), y0 = Math.max(r.top + oy, clip.y0);
+     const x1 = Math.min(r.right + ox, clip.x1), y1 = Math.min(r.bottom + oy, clip.y1);
+@@ -74,64 +76,108 @@ const REGIONS_SCRIPT: &str = r#"((selectors, required) => {
+         }
+       }
+     });
+-    const view = doc.defaultView || window;
++    const view = doc.defaultView || globalThis;
+     for (const root of roots) for (const frame of root.querySelectorAll('iframe, frame')) {
+       const b = frame.getBoundingClientRect(), style = view.getComputedStyle(frame);
+       const left = ox + b.left + frame.clientLeft + (parseFloat(style.paddingLeft) || 0);
+       const top = oy + b.top + frame.clientTop + (parseFloat(style.paddingTop) || 0);
+       const inner = {
+         x0: Math.max(left, clip.x0), y0: Math.max(top, clip.y0),
+-        x1: Math.min(ox + b.right, clip.x1), y1: Math.min(oy + b.bottom, clip.y1),
++        x1: Math.min(left + frame.clientWidth - (parseFloat(style.paddingLeft) || 0) - (parseFloat(style.paddingRight) || 0), clip.x1),
++        y1: Math.min(top + frame.clientHeight - (parseFloat(style.paddingTop) || 0) - (parseFloat(style.paddingBottom) || 0), clip.y1),
+       };
+-      let sub = null;
+-      try { sub = frame.contentDocument; } catch {}
+-      if (sub && sub.documentElement) visit(sub, left, top, inner);
+-      else if (inner.x1 > inner.x0 && inner.y1 > inner.y0) rects.push([inner.x0, inner.y0, inner.x1, inner.y1]);
++      // Searched in its own realm by the caller, whatever its origin: that
++      // is the document painted there, which `contentDocument` may not be.
++      if (inner.x1 > inner.x0 && inner.y1 > inner.y0) frames.push({ owner: frame._nid, left, top, clip: inner });
+     }
+   };
+-  visit(document, 0, 0, { x0: 0, y0: 0, x1: innerWidth, y1: innerHeight });
+-  return JSON.stringify({
+-    rects,
+-    unmatched: selectors.filter((s, i) => required[i] && !counts[i]),
+-    invalid: [...invalid],
+-  });
++  visit(document, ox, oy, clip);
++  return JSON.stringify({ rects, counts, invalid: [...invalid], frames });
+ })"#;
+ 
++#[derive(serde::Deserialize)]
++struct Clip {
++    x0: f64,
++    y0: f64,
++    x1: f64,
++    y1: f64,
++}
++
++#[derive(serde::Deserialize)]
++struct Found {
++    rects: Vec<[f64; 4]>,
++    counts: Vec<u64>,
++    invalid: Vec<String>,
++    frames: Vec<FoundFrame>,
++}
++
++#[derive(serde::Deserialize)]
++struct FoundFrame {
++    owner: Option<u32>,
++    left: f64,
++    top: f64,
++    clip: Clip,
++}
++
++/// Frames inside frames, as deep as they are searched.
++const MAX_FRAME_DEPTH: u32 = 8;
++
+ /// The regions to cover on the page as it is now, as [x0, y0, x1, y1] in
+ /// viewport CSS pixels; an error for a caller's selector that is invalid or
+-/// matches nothing, or if the page can't be asked.
++/// matches nothing (in the page and all its frames), or if the page can't be
++/// asked. Every frame is searched in its own realm, the document that is
++/// painted there; one that can't be searched is covered whole.
+ pub fn regions(page: &mut obscura_browser::Page, masks: &Masks) -> anyhow::Result<Vec<[f64; 4]>> {
+     let selectors: Vec<&str> = PRIVATE_SELECTORS
+         .iter()
+         .copied()
+         .chain(masks.selectors.iter().map(String::as_str))
+         .collect();
+-    let required: Vec<bool> = selectors.iter().enumerate().map(|(i, _)| i >= PRIVATE_SELECTORS.len()).collect();
+-    let script = format!(
+-        "{REGIONS_SCRIPT}({}, {})",
+-        serde_json::to_string(&selectors)?,
+-        serde_json::to_string(&required)?
+-    );
++    let selectors_json = serde_json::to_string(&selectors)?;
++    // `clip` is a JavaScript expression for the document's visible part.
++    let search = |ox: f64, oy: f64, clip: &str| format!("{SEARCH_SCRIPT}({selectors_json}, {ox}, {oy}, {clip})");
++    let parse = |text: &str| -> anyhow::Result<Found> {
++        serde_json::from_str(text).context("could not find the regions to mask")
++    };
+     let value = page
+-        .evaluate_script(&script)
++        .evaluate_script(&search(0.0, 0.0, "{x0: 0, y0: 0, x1: innerWidth, y1: innerHeight}"))
+         .map_err(|error| anyhow!("could not find the regions to mask: {error}"))?;
+-    #[derive(serde::Deserialize)]
+-    struct Found {
+-        rects: Vec<[f64; 4]>,
+-        unmatched: Vec<String>,
+-        invalid: Vec<String>,
++    let top = parse(value.as_str().context("could not find the regions to mask")?)?;
++
++    let mut rects = Vec::new();
++    let mut counts = vec![0u64; selectors.len()];
++    let mut invalid = Vec::new();
++    // (the frame the found frames are in, depth, what was found there)
++    let mut pending = vec![(0u32, 0u32, top)];
++    while let Some((frame_id, depth, found)) = pending.pop() {
++        rects.extend(found.rects);
++        for (total, count) in counts.iter_mut().zip(found.counts) {
++            *total += count;
++        }
++        invalid.extend(found.invalid);
++        for frame in found.frames {
++            let searched = frame.owner.filter(|_| depth < MAX_FRAME_DEPTH).and_then(|owner| {
++                let js = page.js.as_mut()?;
++                let clip = format!("{{x0: {}, y0: {}, x1: {}, y1: {}}}", frame.clip.x0, frame.clip.y0, frame.clip.x1, frame.clip.y1);
++                let (child, text) = js.eval_in_owned_frame(frame_id, owner, &search(frame.left, frame.top, &clip)).ok()?;
++                Some((child, parse(&text).ok()?))
++            });
++            match searched {
++                Some((child, found)) => pending.push((child, depth + 1, found)),
++                // Unsearchable: cover all of it.
++                None => rects.push([frame.clip.x0, frame.clip.y0, frame.clip.x1, frame.clip.y1]),
++            }
++        }
+     }
+-    let found: Found = value
+-        .as_str()
+-        .and_then(|text| serde_json::from_str(text).ok())
+-        .context("could not find the regions to mask")?;
+-    if let Some(selector) = found.invalid.first() {
++    if let Some(selector) = invalid.first() {
+         bail!("Invalid --mask selector: {selector}");
+     }
+-    if let Some(selector) = found.unmatched.first() {
+-        bail!("A hidden region is no longer present: {selector}");
++    for (index, selector) in selectors.iter().enumerate().skip(PRIVATE_SELECTORS.len()) {
++        if counts[index] == 0 {
++            bail!("A hidden region is no longer present: {selector}");
++        }
+     }
+-    Ok(found.rects)
++    Ok(rects)
+ }
+ 
+ /// `png` with each region filled with `color`. Regions are in CSS pixels of
+diff --git a/crates/obscura-js/js/bootstrap.js b/crates/obscura-js/js/bootstrap.js
+index 4830451..4a77feb 100644
+--- a/crates/obscura-js/js/bootstrap.js
++++ b/crates/obscura-js/js/bootstrap.js
+@@ -5374,9 +5374,14 @@ class Element extends Node {
+     const method = submission?.method || 'GET';
+     const headers = method === 'POST' ? '{"Content-Type":"application/x-www-form-urlencoded"}' : '{}';
+     const body = submission?.body ? new TextEncoder().encode(submission.body) : new Uint8Array(0);
+-    __obscuraCore.ops.op_fetch_url(
+-      fullUrl, method, headers, body, pageOrigin,
+-      'no-cors', submission ? 'include' : 'same-origin', 'Document'
++    // A data: document is its URL's own content (and has an opaque origin),
++    // decoded here as script data URLs are: the fetch op loads over the network.
++    (fullUrl.startsWith('data:') && method === 'GET'
++      ? Promise.resolve().then(() => JSON.stringify({ status: 200, body: _decodeDataScriptUrl(fullUrl), url: fullUrl }))
++      : __obscuraCore.ops.op_fetch_url(
++          fullUrl, method, headers, body, pageOrigin,
++          'no-cors', submission ? 'include' : 'same-origin', 'Document'
++        )
+     ).then(raw => {
+       if (el._iframeRequest !== request) return;
+       const response = JSON.parse(raw);
+diff --git a/crates/obscura-js/src/ops.rs b/crates/obscura-js/src/ops.rs
+index f19395d..394032a 100644
+--- a/crates/obscura-js/src/ops.rs
++++ b/crates/obscura-js/src/ops.rs
+@@ -1700,6 +1700,23 @@ impl RealmStates {
+             .map(|(_, _, state)| state.clone())
+     }
+ 
++    /// Every live frame's state.
++    pub(crate) fn frame_states(&self) -> Vec<SharedState> {
++        self.entries.iter().filter(|(_, id, _)| *id != 0).map(|(_, _, state)| state.clone()).collect()
++    }
++
++    /// The live frames whose owners are elements of `parent`'s current
++    /// document: the owner, the frame's id, and its state.
++    pub(crate) fn owned_frames(&self, parent: &SharedState) -> Vec<(NodeId, u32, SharedState)> {
++        let generation = parent.borrow().document_generation;
++        self.entries.iter().filter_map(|(_, id, state)| {
++            let (owner, node, owner_generation) = self.frame_timers.get(id)?.owner.as_ref()?;
++            (owner.as_ptr() == Rc::as_ptr(parent) && *owner_generation == generation
++                && self.frame_timers_active(*id) == Some(true))
++                .then(|| (*node, *id, state.clone()))
++        }).collect()
++    }
++
+     pub(crate) fn child_frame_for_node(&self, parent: &SharedState, node: NodeId) -> Option<u32> {
+         let generation = parent.borrow().document_generation;
+         self.entries.iter().find_map(|(_, id, _)| {
+@@ -9734,7 +9751,7 @@ fn ensure_prepared_geometry(state: &mut ObscuraState) -> Option<&obscura_render:
+ /// offset sizes. Keep that narrow distinction so libraries may measure while
+ /// composing transforms without rebuilding layout after every write.
+ #[cfg(feature = "render")]
+-fn ensure_prepared_box_metrics(
++pub(crate) fn ensure_prepared_box_metrics(
+     state: &mut ObscuraState,
+     target: NodeId,
+ ) -> Option<&obscura_render::PreparedRender> {
+diff --git a/crates/obscura-js/src/runtime.rs b/crates/obscura-js/src/runtime.rs
+index e5e0c56..ce34bb8 100644
+--- a/crates/obscura-js/src/runtime.rs
++++ b/crates/obscura-js/src/runtime.rs
+@@ -31,12 +31,27 @@ use crate::ops::{
+     clamp_scroll_offset, document_base_url, ensure_resolved_scroll,
+ };
+ 
++/// A child frame's document painted at its owner's content box, in
++/// premultiplied RGBA, by owner element.
+ #[cfg(feature = "render")]
+-struct RuntimeCanvasSurfaceSource<'a>(&'a HashMap<NodeId, crate::ops::CanvasBackingSurface>);
++type FrameSurfaces = HashMap<NodeId, (u32, u32, Vec<u8>)>;
++
++/// Frames inside frames, as deep as they are painted.
++#[cfg(feature = "render")]
++const MAX_PAINTED_FRAME_DEPTH: u32 = 8;
++
++#[cfg(feature = "render")]
++struct RuntimeCanvasSurfaceSource<'a>(
++    &'a HashMap<NodeId, crate::ops::CanvasBackingSurface>,
++    Option<&'a FrameSurfaces>,
++);
+ 
+ #[cfg(feature = "render")]
+ impl obscura_render::CanvasSurfaceSource for RuntimeCanvasSurfaceSource<'_> {
+     fn surface(&self, node: NodeId) -> Option<obscura_render::CanvasSurface<'_>> {
++        if let Some((width, height, pixels)) = self.1.and_then(|frames| frames.get(&node)) {
++            return obscura_render::CanvasSurface::from_premultiplied_rgba8(*width, *height, pixels);
++        }
+         let surface = self.0.get(&node)?;
+         #[cfg(all(feature = "native-webgl", target_os = "linux"))]
+         if let crate::ops::CanvasPixels::Native { composited, presentation, .. } = &surface.pixels {
+@@ -1034,6 +1049,29 @@ impl ObscuraJsRuntime {
+         copied > 0
+     }
+ 
++    /// Evaluates `source` in the frame owned by element `owner` of frame
++    /// `parent_frame`'s document (0 for the page's), whatever the frame's
++    /// origin: for the browser's own use, such as finding what to mask in a
++    /// sandboxed frame. Returns the frame's id and the completion value as a
++    /// string.
++    pub fn eval_in_owned_frame(
++        &mut self,
++        parent_frame: u32,
++        owner: u32,
++        source: &str,
++    ) -> Result<(u32, String), String> {
++        let realms = self.realm_states();
++        let parent = if parent_frame == 0 {
++            self.state.clone()
++        } else {
++            realms.borrow().by_frame_id(parent_frame).ok_or("no such frame")?
++        };
++        let frame_id = realms.borrow().child_frame_for_node(&parent, NodeId::new(owner))
++            .ok_or("the frame has no document")?;
++        let context = realms.borrow().context(frame_id).ok_or("the frame has no realm")?;
++        Ok((frame_id, self.eval_in_realm(&context, source, true)?))
++    }
++
+     /// Runs `source` inside `realm`, optionally stringifying its completion.
+     /// Errors come back as `Err(message)`.
+     pub(crate) fn eval_in_realm(
+@@ -1989,6 +2027,80 @@ impl ObscuraJsRuntime {
+         )
+     }
+ 
++    /// Gives every live frame the size of its owner's content box, as laid
++    /// out in its parent now, frames in frames too, and tells a resized
++    /// frame's document with a `resize` event. True if any frame changed size.
++    #[cfg(feature = "render")]
++    pub fn sync_frame_viewports(&mut self) -> bool {
++        let mut changed = false;
++        let mut parents = vec![(self.state.clone(), 0)];
++        while let Some((parent, depth)) = parents.pop() {
++            if depth >= MAX_PAINTED_FRAME_DEPTH {
++                continue;
++            }
++            let frames = self.realm_states().borrow().owned_frames(&parent);
++            for (owner, frame_id, frame) in frames {
++                let size = {
++                    let mut parent = parent.borrow_mut();
++                    crate::ops::ensure_prepared_box_metrics(&mut parent, owner)
++                        .and_then(|prepared| prepared.content_box_size(owner))
++                };
++                if let Some((width, height)) = size.filter(|(w, h)| *w >= 1.0 && *h >= 1.0) {
++                    if frame.borrow().viewport != (width, height) {
++                        frame.borrow_mut().set_viewport(f64::from(width), f64::from(height));
++                        changed = true;
++                        if let Some(context) = self.realm_states().borrow().context(frame_id) {
++                            let script = format!(
++                                "globalThis.innerWidth={width};globalThis.innerHeight={height};\
++                                 if(globalThis.visualViewport){{globalThis.visualViewport.width={width};\
++                                 globalThis.visualViewport.height={height};}}\
++                                 globalThis.dispatchEvent(new Event('resize'));"
++                            );
++                            if let Err(error) = self.eval_in_realm(&context, &script, false) {
++                                tracing::debug!(%error, "could not tell a frame it was resized");
++                            }
++                        }
++                    }
++                }
++                parents.push((frame, depth + 1));
++            }
++        }
++        changed
++    }
++
++    /// Paints every live frame owned by `parent`'s document at its own
++    /// viewport, with its own frames inside it.
++    #[cfg(feature = "render")]
++    fn paint_owned_frames(&self, parent: &crate::ops::SharedState, depth: u32) -> FrameSurfaces {
++        let mut painted = FrameSurfaces::new();
++        if depth >= MAX_PAINTED_FRAME_DEPTH {
++            return painted;
++        }
++        let frames = self.realm_states().borrow().owned_frames(parent);
++        for (owner, _, frame) in frames {
++            let nested = self.paint_owned_frames(&frame, depth + 1);
++            let mut state = frame.borrow_mut();
++            let pixmap = with_sync_render_loading_disabled(&mut state, |state| {
++                ensure_resolved_scroll(state)?;
++                let ObscuraState { dom, prepared_render, render_resources, resolved_scroll, canvas_surfaces, .. } = state;
++                let (_, scroll) = resolved_scroll.as_ref()?;
++                obscura_render::paint_prepared_with_scroll_and_surface_color_and_canvas_surfaces(
++                    dom.as_ref()?,
++                    prepared_render.as_mut()?,
++                    render_resources,
++                    scroll,
++                    // A frame's canvas is transparent where its document paints nothing.
++                    [0, 0, 0, 0],
++                    &RuntimeCanvasSurfaceSource(canvas_surfaces, Some(&nested)),
++                )
++            });
++            if let Some(pixmap) = pixmap {
++                painted.insert(owner, (pixmap.width(), pixmap.height(), pixmap.data().to_vec()));
++            }
++        }
++        painted
++    }
++
+     #[cfg(feature = "render")]
+     pub fn screenshot_prepared_with_surface_color(
+         &self,
+@@ -1998,6 +2110,7 @@ impl ObscuraJsRuntime {
+     ) -> Option<Vec<u8>> {
+         #[cfg(all(feature = "native-webgl", target_os = "linux"))]
+         native_canvas::flush_for_capture(&self.state);
++        let frames = self.paint_owned_frames(&self.state, 0);
+         let mut state = self.state.borrow_mut();
+         let effective_base = document_base_url(&state);
+         if viewport != state.viewport || base_url != effective_base.as_deref() {
+@@ -2014,7 +2127,7 @@ impl ObscuraJsRuntime {
+                 ..
+             } = state;
+             let (_, scroll) = resolved_scroll.as_ref()?;
+-            let canvas_surfaces = RuntimeCanvasSurfaceSource(canvas_surfaces);
++            let canvas_surfaces = RuntimeCanvasSurfaceSource(canvas_surfaces, Some(&frames));
+             obscura_render::screenshot_prepared_with_scroll_and_surface_color_and_canvas_surfaces(
+                 dom.as_ref()?,
+                 prepared_render.as_mut()?,
+@@ -2089,7 +2202,7 @@ impl ObscuraJsRuntime {
+             let (_, scroll) = resolved_scroll
+                 .as_ref()
+                 .ok_or(obscura_render::CaptureError::PaintFailed)?;
+-            let canvas_surfaces = RuntimeCanvasSurfaceSource(canvas_surfaces);
++            let canvas_surfaces = RuntimeCanvasSurfaceSource(canvas_surfaces, None);
+             obscura_render::paint_prepared_region_with_scroll_and_surface_color_and_canvas_surfaces(
+                 dom.as_ref()
+                     .ok_or(obscura_render::CaptureError::PaintFailed)?,
+@@ -2129,7 +2242,7 @@ impl ObscuraJsRuntime {
+             let (_, scroll) = resolved_scroll
+                 .as_ref()
+                 .ok_or(obscura_render::CaptureError::PaintFailed)?;
+-            let canvas_surfaces = RuntimeCanvasSurfaceSource(canvas_surfaces);
++            let canvas_surfaces = RuntimeCanvasSurfaceSource(canvas_surfaces, None);
+             obscura_render::screenshot_prepared_region_with_scroll_and_backgrounds_and_canvas_surfaces(
+                 dom.as_ref()
+                     .ok_or(obscura_render::CaptureError::PaintFailed)?,
+@@ -2181,7 +2294,7 @@ impl ObscuraJsRuntime {
+                     element_scroll_offsets,
+                     (region.width, region.height),
+                 );
+-            let canvas_surfaces = RuntimeCanvasSurfaceSource(canvas_surfaces);
++            let canvas_surfaces = RuntimeCanvasSurfaceSource(canvas_surfaces, None);
+             obscura_render::screenshot_prepared_region_with_scroll_and_backgrounds_and_canvas_surfaces(
+                 dom,
+                 prepared_render
+@@ -2276,6 +2389,7 @@ impl ObscuraJsRuntime {
+ 
+     #[cfg(feature = "render")]
+     fn seed_shared_render_resource(&mut self, url: String, bytes: Option<std::sync::Arc<[u8]>>) {
++        self.seed_frames_render_resource(&url, None, bytes.clone());
+         let mut state = self.state.borrow_mut();
+         match bytes {
+             Some(bytes) => {
+@@ -2286,6 +2400,44 @@ impl ObscuraJsRuntime {
+         }
+     }
+ 
++    /// A loaded resource (or its failure) for every live frame's cache, as
++    /// for the page's: a frame's paint asks its own.
++    #[cfg(feature = "render")]
++    fn seed_frames_render_resource(
++        &self,
++        url: &str,
++        profile: Option<crate::ops::ImageRequestProfile>,
++        bytes: Option<std::sync::Arc<[u8]>>,
++    ) {
++        for frame in self.realm_states().borrow().frame_states() {
++            let mut frame = frame.borrow_mut();
++            match (profile, bytes.clone()) {
++                (Some(profile), Some(bytes)) if obscura_render::image_intrinsic_dimensions(&bytes).is_some() => {
++                    let generation = frame.render_resources.html_image_request_generation(url, profile);
++                    frame.render_resources.seed_image_shared_for_request(url.to_string(), profile, bytes, generation);
++                    frame.activity_generation = frame.activity_generation.wrapping_add(1);
++                    crate::ops::invalidate_render_resource_geometry(&mut frame);
++                }
++                (Some(profile), _) => {
++                    let generation = frame.render_resources.html_image_request_generation(url, profile);
++                    frame.render_resources.seed_image_missing_for_request(url.to_string(), profile, generation);
++                }
++                (None, Some(bytes)) => {
++                    frame.render_resources.seed_shared(url.to_string(), bytes);
++                    crate::ops::invalidate_render_resource_geometry(&mut frame);
++                }
++                (None, None) => frame.render_resources.seed_missing(url.to_string()),
++            }
++        }
++    }
++
++    /// Paints the frames once and drops the pixels, so what their documents
++    /// need (images, fonts) is asked for before a capture waits for loads.
++    #[cfg(feature = "render")]
++    pub fn warm_frame_resources(&self) {
++        let _ = self.paint_owned_frames(&self.state, 0);
++    }
++
+     #[cfg(feature = "render")]
+     pub fn seed_render_image_resource(
+         &mut self,
+@@ -2312,6 +2464,7 @@ impl ObscuraJsRuntime {
+         &mut self, url: String, profile: crate::ops::ImageRequestProfile,
+         bytes: Option<std::sync::Arc<[u8]>>, generation: Option<u64>,
+     ) {
++        self.seed_frames_render_resource(&url, Some(profile), bytes.clone());
+         let mut state = self.state.borrow_mut();
+         match bytes {
+             Some(bytes) if obscura_render::image_intrinsic_dimensions(&bytes).is_some() => {
+@@ -2358,11 +2511,17 @@ impl ObscuraJsRuntime {
+     pub fn take_render_resource_requests(
+         &self,
+     ) -> Vec<(String, Option<crate::ops::ImageRequestProfile>, bool)> {
++        // Frames' paints miss in their own caches; the page's transport loads
++        // for them too, and the bytes are seeded into every cache.
++        let frame_misses: Vec<_> = self.realm_states().borrow().frame_states().into_iter()
++            .flat_map(|frame| frame.borrow_mut().render_resources.take_sync_misses())
++            .collect();
+         let mut state = self.state.borrow_mut();
+-        if !state.render_resources.has_sync_misses() {
++        if !state.render_resources.has_sync_misses() && frame_misses.is_empty() {
+             return Vec::new();
+         }
+-        let misses = state.render_resources.take_sync_misses();
++        let mut misses = state.render_resources.take_sync_misses();
++        misses.extend(frame_misses);
+         let mut requests = Vec::new();
+         for (url, profile, is_font) in misses {
+             // Fetch interception patterns pause requests; they are not a URL
+@@ -2634,6 +2793,8 @@ impl ObscuraJsRuntime {
+             if state.render_resource_rx.is_empty()
+                 && state.render_resource_backlog.is_empty()
+                 && !state.render_resources.has_sync_misses()
++                && !self.realm_states().borrow().frame_states().iter()
++                    .any(|frame| frame.borrow().render_resources.has_sync_misses())
+             {
+                 return 0;
+             }
+@@ -19388,7 +19549,7 @@ mod tests {
+                 ..
+             } = &mut *state;
+             let (_, scroll) = resolved_scroll.as_ref().expect("scroll snapshot");
+-            let canvas_surfaces = RuntimeCanvasSurfaceSource(canvas_surfaces);
++            let canvas_surfaces = RuntimeCanvasSurfaceSource(canvas_surfaces, None);
+             obscura_render::paint_prepared_with_scroll_and_surface_color_and_canvas_surfaces(
+                 dom.as_ref().expect("canvas DOM"),
+                 prepared_render.as_mut().expect("prepared canvas layout"),
+diff --git a/crates/obscura-render/src/paint.rs b/crates/obscura-render/src/paint.rs
+index 3f160e1..fb993be 100644
+--- a/crates/obscura-render/src/paint.rs
++++ b/crates/obscura-render/src/paint.rs
+@@ -1839,6 +1839,17 @@ impl PreparedRender {
+         ))
+     }
+ 
++    /// The content box's size: the client size less padding, which replaced
++    /// content (a frame's document) fills.
++    pub fn content_box_size(&self, id: obscura_dom::tree::NodeId) -> Option<(f32, f32)> {
++        let (width, height) = self.client_size(id)?;
++        let padding = &self.layout.styles.get(&id)?.padding;
++        Some((
++            (width - padding.left - padding.right).max(0.0),
++            (height - padding.top - padding.bottom).max(0.0),
++        ))
++    }
++
+     /// Untransformed border-box size used by CSSOM View's `offsetWidth` and
+     /// `offsetHeight`. Unlike `getBoundingClientRect()`, transforms do not
+     /// participate in these integer layout metrics.
+@@ -5466,7 +5477,10 @@ fn paint_laid_dom_scrolled(
+             }
+         }
+ 
+-        if box_on_surface && name.local.as_ref() == "canvas" {
++        // A frame's document, painted beforehand, is replaced content like a
++        // canvas bitmap, filling the content box.
++        let is_frame = matches!(name.local.as_ref(), "iframe" | "frame");
++        if box_on_surface && (is_frame || name.local.as_ref() == "canvas") {
+             if let Some(surface) = canvas_surfaces.surface(nid) {
+                 // A canvas bitmap is replaced content: CSS sizing and
+                 // object-fit operate on the content box, never the padding or
+@@ -5489,7 +5503,7 @@ fn paint_laid_dom_scrolled(
+                     surface,
+                     &content_rect,
+                     &content_visible,
+-                    style.object_fit,
++                    if is_frame { crate::ObjectFit::Fill } else { style.object_fit },
+                     style.object_position,
+                     &mut pixmap,
+                     radius.inset(content_insets),

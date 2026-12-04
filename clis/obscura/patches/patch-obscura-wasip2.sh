@@ -54,6 +54,14 @@
 #   - obscura-mask.patch: `--mask SELECTOR` paints solid boxes over what it
 #     matches in the screenshot, and password and one-time-code inputs,
 #     [data-private] and [data-pages-redact] always.
+#   - obscura-frames.patch: frames are painted. Upstream never paints an
+#     iframe's document, and lays every frame out at 300x150; here a frame
+#     gets its iframe's content box as its viewport (and a `resize` event),
+#     its images and fonts load through the page, and its document is
+#     painted where the iframe is, like a canvas. A data: frame's document
+#     loads (upstream only fetches over the network). Masks are searched in
+#     each frame's own realm, so a sandboxed frame the page can't read (a
+#     Grafana Page's) is covered too.
 #
 # It also replaces the Liberation fonts obscura embeds for screenshots.
 # obscura ships Liberation 1.07.4, which is under the Liberation Fonts
@@ -68,7 +76,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 for patch in obscura-wasip2.patch obscura-lock.patch \
     obscura-text.patch obscura-css-color.patch obscura-canvas.patch \
     obscura-layout.patch obscura-web-api.patch obscura-fetch.patch \
-    obscura-mask.patch; do
+    obscura-mask.patch obscura-frames.patch; do
     if git apply --reverse --check "$HERE/$patch" 2>/dev/null; then
         echo "patch-obscura-wasip2: $patch is already applied"
     else

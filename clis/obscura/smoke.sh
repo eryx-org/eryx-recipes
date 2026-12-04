@@ -140,6 +140,27 @@ rm -f "$WORK/data/unmatched.png"
 expect_status 1 "${shoot[@]}" file:///data/mask.html --screenshot /data/unmatched.png --mask .absent
 expect "$([ -e "$WORK/data/unmatched.png" ] || echo none)" "none"
 
+# Frames are painted, at their iframe's size: a page with one is byte for
+# byte a page that draws the same boxes itself. In a sandboxed data: frame,
+# which the page can't read (a Grafana Page is one), a password input is
+# still masked.
+cat > "$WORK/data/frame.html" <<'HTML'
+<!doctype html><body style="margin:0;background:#fff">
+<iframe style="position:absolute;left:20px;top:30px;border:4px solid #00f;width:200px;height:100px" srcdoc="<body style='margin:0;background:#fc0'><div style='position:absolute;left:10px;top:10px;width:50px;height:20px;background:#0a0'></div></body>"></iframe>
+<iframe sandbox="allow-scripts" style="position:absolute;left:20px;top:200px;border:0;width:200px;height:100px" src="data:text/html,<body style='margin:0;background:%23fc0'><input type=password value=hunter2 style='position:absolute;left:10px;top:10px;width:100px;height:20px;box-sizing:border-box'></body>"></iframe>
+</body>
+HTML
+cat > "$WORK/data/unframed.html" <<'HTML'
+<!doctype html><body style="margin:0;background:#fff">
+<div style="position:absolute;left:20px;top:30px;border:4px solid #00f;width:200px;height:100px;background:#fc0"><div style="position:absolute;left:10px;top:10px;width:50px;height:20px;background:#0a0"></div></div>
+<div style="position:absolute;left:20px;top:200px;width:200px;height:100px;background:#fc0"><div style="position:absolute;left:10px;top:10px;width:100px;height:20px;background:#111111"></div></div>
+</body>
+HTML
+"${shoot[@]}" file:///data/frame.html --screenshot /data/frame.png
+"${shoot[@]}" file:///data/unframed.html --screenshot /data/unframed.png
+expect "$(cmp "$WORK/data/frame.png" "$WORK/data/unframed.png" && echo same)" "same"
+expect "$("${shoot[@]}" file:///data/frame.html --eval 'document.querySelector("iframe").contentWindow.innerWidth + "x" + document.querySelector("iframe").contentWindow.innerHeight')" "200x100"
+
 # A text dump leaves out what a browser running scripts never shows.
 cat > "$WORK/data/noscript.html" <<'HTML'
 <!doctype html><body><noscript><p>JavaScript is required</p></noscript><p>shown</p></body>
