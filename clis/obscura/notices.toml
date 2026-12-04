@@ -33,21 +33,21 @@ files = ["clis/obscura/licenses/icu-LICENSE"]
 
 [[component]]
 name = "LLVM libc++ and libc++abi (WASI SDK)"
-version = "wasi-sdk-33 (llvm-project 4434dabb)"
+version = "wasi-sdk-34 (llvm-project 895aa2c8)"
 license = "Apache-2.0 WITH LLVM-exception"
-url = "https://github.com/llvm/llvm-project/tree/4434dabb69916856b824f68a64b029c67175e532/libcxx"
+url = "https://github.com/llvm/llvm-project/tree/895aa2c896ada719451be2e3673c83da8ddf1141/libcxx"
 # The C++ runtime SpiderMonkey and the deno_core stand-in's shim link.
 files = [
     "clis/obscura/licenses/llvm-libcxx-LICENSE.TXT",
     "clis/obscura/licenses/llvm-libcxxabi-LICENSE.TXT",
 ]
-wasi_sdk = "wasi-sdk-33"
+wasi_sdk = "wasi-sdk-34"
 
 [[component]]
 name = "wasi-libc emulation libraries (WASI SDK)"
-version = "wasi-sdk-33 (161b3195)"
+version = "wasi-sdk-34 (2e6fb9d8)"
 license = "Apache-2.0 WITH LLVM-exception AND Apache-2.0 AND MIT"
-url = "https://github.com/WebAssembly/wasi-libc/tree/161b3195fc2558d2b1ba3eb9ffae3b2b47407623"
+url = "https://github.com/WebAssembly/wasi-libc/tree/2e6fb9d8ee0cdf9e431fbcabe8af3115de000a13"
 # libwasi-emulated-signal, -process-clocks and -getpid, which SpiderMonkey
 # needs. The libc itself is the Rust toolchain's, as for every Rust command.
 files = [
@@ -56,7 +56,7 @@ files = [
     "third_party/licenses/wasi-libc-LICENSE-APACHE",
     "third_party/licenses/wasi-libc-LICENSE-MIT",
 ]
-wasi_sdk = "wasi-sdk-33"
+wasi_sdk = "wasi-sdk-34"
 
 [[component]]
 name = "Liberation Fonts"
