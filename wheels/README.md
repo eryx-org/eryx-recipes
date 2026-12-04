@@ -90,7 +90,7 @@ configured out.
 ```sh
 mise run fetch-eryx                      # eryx's mise.toml and libpython, into scratch/eryx
 mise run install-eryx-precompile         # for verify; a while, cold
-export WASI_SDK_PATH=$(mise where github:WebAssembly/wasi-sdk@wasi-sdk-34)   # eryx's, at wheels_eryx_rev
+export WASI_SDK_PATH=$(mise where "github:WebAssembly/wasi-sdk@$(grep -oP '^wasi_sdk_version = "\K[^"]+' scratch/eryx/mise.toml)")   # eryx's, at wheels_eryx_rev
 wheels/sysroot.sh /tmp/sysroot           # once; about 5 minutes
 wheels/build.py build wheels/markupsafe --sysroot /tmp/sysroot --out /tmp/wheels
 wheels/build.py verify /tmp/wheels/markupsafe-*.whl wheels/markupsafe

@@ -466,7 +466,9 @@ def sandboxed(args):
             sys.exit(f"--sysroot must be $SYSROOT ({os.environ['SYSROOT']})")
         out = sandbox.scratch(args.out) if sandbox.strict() else sandbox.outside_repo(args.out)
         out.mkdir(parents=True, exist_ok=True)
-        mounts += [(sysroot, "ro"), (out, "rw")]
+        # eryx's mise.toml too, for the ABI the wheel is tagged and marked
+        # with (`abi()`)
+        mounts += [(sysroot, "ro"), (out, "rw"), (ERYX / "mise.toml", "ro")]
         inner = ["build", recipe, "--sysroot", sysroot, "--out", out]
     else:
         wheel, precompile = Path(args.wheel).resolve(), Path(args.precompile).resolve()
