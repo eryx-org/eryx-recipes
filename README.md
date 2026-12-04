@@ -28,8 +28,8 @@ eryx's book covers [running them in a sandbox](https://docs.eryx.run/latest/book
 ```sh
 pip download --dest wheels --only-binary :all: \
     --python-version 3.14 --implementation cp --abi cp314 \
-    --platform wasi_0_0_0_wasm32 --platform any \
-    --extra-index-url https://wheels.eryx.run/cp314-wasip2-sdk33/simple/ \
+    --platform wasip2_sdk34_wasm32 --platform any \
+    --extra-index-url https://wheels.eryx.run/cp314-wasip2-sdk34/simple/ \
     numpy
 ```
 

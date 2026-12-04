@@ -58,11 +58,9 @@ ERYX = REPO / "scratch/eryx"
 # eryx's guest libraries change incompatibly other than by the wasi-sdk.
 ABI_PREFIX = "cp314-wasip2-sdk"
 
-# The platform tag wheels get, whatever their build backend chose: what
-# CPython's sysconfig.get_platform() reports on WASI, as maturin and
-# wasi-wheels use (there's no PEP for WASI tags yet). It doesn't say which
-# wasi-sdk or libpython a wheel needs, so the index is per ABI (`abi()`).
-PLATFORM = "wasi_0_0_0_wasm32"
+# The file in each wheel's .dist-info that names its ABI (`abi()`), which
+# eryx checks before linking the wheel's extension modules
+ABI_MARKER = "ERYX_ABI"
 # Where recipes build, each in a directory of its own (see `build`)
 WORK = Path("/tmp/eryx-native")
 
@@ -94,6 +92,16 @@ def abi():
     if not sdk:
         sys.exit('eryx\'s mise.toml has no wasi_sdk_version = "wasi-sdk-<N>"')
     return ABI_PREFIX + sdk.group(1)
+
+
+def platform():
+    """The platform tag wheels get, whatever their build backend chose: the
+    ABI's WASI and wasi-sdk, `wasip2_sdk34_wasm32` for cp314-wasip2-sdk34
+    (there's no PEP for WASI tags yet). CPython's own WASI build, and so
+    maturin and wasi-wheels, say `wasi_0_0_0_wasm32`, which doesn't say what
+    a wheel links to: this does, so pip and uv only pick wheels for the eryx
+    asked for (`--platform`), even outside the ABI's index"""
+    return "_".join(abi().split("-")[1:]) + "_wasm32"
 
 
 def inputs(recipe):
@@ -288,12 +296,25 @@ def build(args):
     if "wasi" not in wheel.name.rsplit("-", 1)[-1] or not natives:
         sys.exit(f"{wheel.name} isn't a WASI build with native code: {natives}")
     # Backends tag WASI differently (`wasi_wasm32`, `wasi_0_0_0_wasm32`), so
-    # every wheel gets PLATFORM; `wheel tags` rewrites its WHEEL and RECORD
+    # every wheel gets `platform()`; `wheel tags` rewrites its WHEEL and
+    # RECORD
+    pinned = {**os.environ, "SOURCE_DATE_EPOCH": epoch}
     retag = subprocess.run(
-        [python, "-m", "wheel", "tags", "--remove", "--platform-tag", PLATFORM, wheel],
-        check=True, capture_output=True, text=True, env={**os.environ, "SOURCE_DATE_EPOCH": epoch},
+        [python, "-m", "wheel", "tags", "--remove", "--platform-tag", platform(), wheel],
+        check=True, capture_output=True, text=True, env=pinned,
     )
     wheel = wheel.parent / retag.stdout.strip().splitlines()[-1]
+    # The ABI marker, and RECORD rewritten to list it (`wheel pack`)
+    unpacked = work / "unpacked"
+    subprocess.run([python, "-m", "wheel", "unpack", "--dest", unpacked, wheel],
+                   check=True, capture_output=True, env=pinned)
+    (tree,) = unpacked.iterdir()
+    (dist_info,) = tree.glob("*.dist-info")
+    (dist_info / ABI_MARKER).write_text(abi() + "\n")
+    wheel.unlink()
+    subprocess.run([python, "-m", "wheel", "pack", "--dest-dir", wheel.parent, tree],
+                   check=True, capture_output=True, env=pinned)
+    (wheel,) = (work / "dist").glob("*.whl")
     built = out / wheel.name
     built.write_bytes(wheel.read_bytes())
     print(f"Built {built} ({', '.join(natives)})")
