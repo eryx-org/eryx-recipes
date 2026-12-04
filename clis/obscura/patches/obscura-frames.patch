@@ -1,8 +1,19 @@
 diff --git a/crates/obscura-browser/src/page.rs b/crates/obscura-browser/src/page.rs
-index 73c5515..2ab1318 100644
+index 73c5515..8651802 100644
 --- a/crates/obscura-browser/src/page.rs
 +++ b/crates/obscura-browser/src/page.rs
-@@ -3428,11 +3428,17 @@ impl Page {
+@@ -1391,7 +1391,9 @@ impl Page {
+                 for problem in self.frames[index]
+                     .run_document_scripts(js, |url| sources.get(url).cloned())
+                 {
+-                    tracing::debug!("frame {}: {}", frame_url, problem);
++                    // As visible as a page script's failure: a frame that
++                    // stops at its first script otherwise just looks empty.
++                    tracing::warn!("frame {}: {}", frame_url.chars().take(80).collect::<String>(), problem);
+                 }
+                 if let Err(error) = self.frames[index].dispatch_load_events(js) {
+                     tracing::debug!("frame {} load events failed: {error}", frame_url);
+@@ -3428,11 +3430,17 @@ impl Page {
                      let _ = js.run_event_loop_until_quiescent(remaining, 150).await;
                  }
              }
@@ -21,7 +32,7 @@ index 73c5515..2ab1318 100644
                  break;
              }
          }
-@@ -3473,6 +3479,10 @@ impl Page {
+@@ -3473,6 +3481,10 @@ impl Page {
          // Their document scripts still run; only their own deferred work is
          // left for a later settle.
          self.advance_frames().await;
@@ -32,7 +43,7 @@ index 73c5515..2ab1318 100644
      }
  
      /// Advance one wake-driven browser task for a continuously owned page.
-@@ -4461,6 +4471,9 @@ impl Page {
+@@ -4461,6 +4473,9 @@ impl Page {
              return 0;
          }
          let mut loaded = 0;
@@ -210,7 +221,7 @@ index f903fdf..08efa4b 100644
  
  /// `png` with each region filled with `color`. Regions are in CSS pixels of
 diff --git a/crates/obscura-js/js/bootstrap.js b/crates/obscura-js/js/bootstrap.js
-index 4830451..4a77feb 100644
+index 4830451..3e639fd 100644
 --- a/crates/obscura-js/js/bootstrap.js
 +++ b/crates/obscura-js/js/bootstrap.js
 @@ -5374,9 +5374,14 @@ class Element extends Node {
@@ -231,11 +242,187 @@ index 4830451..4a77feb 100644
      ).then(raw => {
        if (el._iframeRequest !== request) return;
        const response = JSON.parse(raw);
+@@ -16633,29 +16638,62 @@ function _targetOriginAllows(targetOrigin, receiverOrigin, senderOrigin) {
+   return receiverOrigin === expected;
+ }
+ 
+-function _serializeFrameMessage(data) {
+-  let json;
+-  // Structured clone cannot cross realms here. JSON carries what postMessage is
+-  // actually used for; anything else throws the same DataCloneError a browser
+-  // throws for an unclonable value, rather than arriving silently as null.
++// postMessage's transfer list, from either form: an array, or `transfer`
++// in an options object passed as the second argument.
++function _messageTransferList(targetOrigin, transfer) {
++  if (targetOrigin && typeof targetOrigin === 'object' && Array.isArray(targetOrigin.transfer)) return targetOrigin.transfer;
++  return Array.isArray(transfer) ? transfer : [];
++}
++
++// The message as it goes to another realm: the engine's structured clone of
++// the data (so an ArrayBuffer arrives as one, made in the receiving realm),
++// and any transferred MessagePorts, which cross as themselves since every
++// realm shares one heap. The host keeps both under ids the envelope carries.
++// An unclonable value throws the DataCloneError a browser throws. `stash`
++// false only checks that the data can be cloned.
++// ponytail: transferred ArrayBuffers are copied, not detached in the sender.
++function _serializeFrameMessage(data, transfer, stash = true) {
++  let clone;
+   try {
+-    json = JSON.stringify({ v: data === undefined ? null : data });
++    clone = __obscuraCore.serialize(data);
+   } catch (_) {
+     throw new DOMException('The object could not be cloned.', 'DataCloneError');
+   }
+-  if (json === undefined) json = '{"v":null}';
+-  return json;
++  if (!stash) return '';
++  // By class name: a port can come from another realm (forwarded by a frame
++  // that received it), where `instanceof` this realm's MessagePort is false.
++  const ports = (transfer || []).filter(item => item instanceof MessagePort || item?.constructor?.name === 'MessagePort');
++  return JSON.stringify({
++    c: __obscuraCore.ops.op_transfer_stash(clone),
++    ...(ports.length ? { t: __obscuraCore.ops.op_transfer_stash(ports) } : {}),
++  });
++}
++
++// The data and ports of a message `_serializeFrameMessage` made, taken back
++// once, in the receiving realm.
++function _takeFrameMessage(json) {
++  let envelope = null;
++  try { envelope = JSON.parse(json); } catch (_) {}
++  const clone = envelope?.c ? __obscuraCore.ops.op_transfer_take(envelope.c) : undefined;
++  const ports = envelope?.t ? __obscuraCore.ops.op_transfer_take(envelope.t) || [] : [];
++  let data = null;
++  if (clone) {
++    try { data = __obscuraCore.deserialize(clone); } catch (_) {}
++  }
++  return { data, ports };
+ }
+ 
+-function _sendContextMessage(contextId, data, targetOrigin) {
++function _sendContextMessage(contextId, data, targetOrigin, transfer) {
+   const frameId = __obscuraCore.ops.op_frame_relation(contextId, 5, 0, '');
+-  if (frameId >= 0) return _sendRealmMessage(frameId, data, targetOrigin);
+-  _serializeFrameMessage(data);
++  if (frameId >= 0) return _sendRealmMessage(frameId, data, targetOrigin, transfer);
++  _serializeFrameMessage(data, [], false);
+   if (targetOrigin !== undefined && targetOrigin !== null) String(targetOrigin);
+ }
+ 
+-function _sendRealmMessage(targetFrameId, data, targetOrigin) {
+-  const json = _serializeFrameMessage(data);
++function _sendRealmMessage(targetFrameId, data, targetOrigin, transfer) {
++  const list = _messageTransferList(targetOrigin, transfer);
++  if (targetOrigin && typeof targetOrigin === 'object') targetOrigin = targetOrigin.targetOrigin;
++  const json = _serializeFrameMessage(data, list);
+   // An unspecified targetOrigin stays permissive (empty string); the receiver
+   // enforces a specified one against its own origin in __obscura_deliverMessage.
+   const to = (targetOrigin === undefined || targetOrigin === null) ? '' : String(targetOrigin);
+@@ -16664,11 +16702,11 @@ function _sendRealmMessage(targetFrameId, data, targetOrigin) {
+   // drain cross-realm messages. Serialize only once, before scheduling.
+   const origin = _realmOrigin();
+   if (!_targetOriginAllows(targetOrigin, origin, origin)) return;
+-  const clone = JSON.parse(json).v;
++  const { data: clone, ports } = _takeFrameMessage(json);
+   setTimeout(() => {
+     try {
+       _eventTargetDispatch(globalThis, globalThis.__obscura_markTrusted(
+-        new MessageEvent('message', { data: clone, origin, source: globalThis })));
++        new MessageEvent('message', { data: clone, origin, source: globalThis, ports })));
+     } catch (error) {
+       console.error('message listener failed:', error && error.message || error);
+     }
+@@ -16783,8 +16821,8 @@ function _frameWindowFor(frameId) {
+ 
+   const parentId = Reflect.get(real, '__obscura_parentFrameId') || 0;
+   const contextId = __obscuraCore.ops.op_frame_context(frameId);
+-  const post = _markNative(function (data, targetOrigin, _transfer) {
+-    _sendContextMessage(contextId, data, targetOrigin);
++  const post = _markNative(function (data, targetOrigin, transfer) {
++    _sendContextMessage(contextId, data, targetOrigin, transfer);
+   });
+   const win = new Proxy(real, {
+     get(target, prop) {
+@@ -16812,12 +16850,12 @@ function _frameWindowFor(frameId) {
+ 
+ // The host calls this inside the target realm.
+ globalThis.__obscura_deliverMessage = function(dataJson, origin, sourceFrameId, targetOrigin, sourceContextId = -1) {
++  // Taken first, so a dropped message doesn't keep what it carried alive.
++  const { data, ports } = _takeFrameMessage(dataJson);
+   // Enforce postMessage's targetOrigin against THIS (the receiving) realm's
+   // origin, the same check a real browser does at delivery time. A mismatch
+   // drops the message silently.
+   if (!_targetOriginAllows(targetOrigin, _realmOrigin(), origin)) return;
+-  let data = null;
+-  try { data = JSON.parse(dataJson).v; } catch (_) {}
+   // Who to reply to: the frame above, or one of the frames below.
+   const source = sourceContextId >= 0 ? _windowForContext(sourceContextId)
+     : (globalThis.__obscura_frameId !== 0
+@@ -16830,7 +16868,7 @@ globalThis.__obscura_deliverMessage = function(dataJson, origin, sourceFrameId,
+     // drop anything untrusted, so an untrusted event is not merely suspicious,
+     // it is silently discarded and the widget waits forever.
+     _eventTargetDispatch(globalThis, globalThis.__obscura_markTrusted(
+-      new MessageEvent('message', { data, origin, source })));
++      new MessageEvent('message', { data, origin, source, ports })));
+   } catch (error) {
+     console.error('message listener failed:', error && error.message || error);
+   }
+@@ -16856,8 +16894,8 @@ function _windowForContext(contextId) {
+ // across origins anyway. Widgets use postMessage regardless, which is what it
+ // is for.
+ class _RemoteWindow {
+-  postMessage(data, targetOrigin, _transfer) {
+-    _sendContextMessage(_remoteContextId(this), data, targetOrigin);
++  postMessage(data, targetOrigin, transfer) {
++    _sendContextMessage(_remoteContextId(this), data, targetOrigin, transfer);
+   }
+   get self() { return this.closed ? null : this; }
+   get window() { return this.closed ? null : this; }
+@@ -17044,7 +17082,7 @@ class _IframeWindow {
+     // the document inside its iframe. A frame that has not loaded yet has no
+     // browsing context to receive anything.
+     if (!this._frameId) return;
+-    _sendRealmMessage(this._frameId, data, targetOrigin);
++    _sendRealmMessage(this._frameId, data, targetOrigin, _transfer);
+   }
+ 
+   setTimeout(fn, ms) { return globalThis.setTimeout(fn, ms); }
+@@ -18641,8 +18679,8 @@ globalThis.stop = function() {}; _markNative(globalThis.stop);
+ // that posted to itself and waited for the `message` event waited forever.
+ // Same realm, so this needs no host round trip; it is queued as a task because
+ // postMessage never delivers synchronously.
+-globalThis.postMessage = function(data, targetOrigin, _transfer) {
+-  _sendRealmMessage(_realmFrameId, data, targetOrigin);
++globalThis.postMessage = function(data, targetOrigin, transfer) {
++  _sendRealmMessage(_realmFrameId, data, targetOrigin, transfer);
+ };
+ _markNative(globalThis.postMessage);
+ globalThis.requestIdleCallback = globalThis.requestIdleCallback || function(cb) { return setTimeout(cb, 0); };
 diff --git a/crates/obscura-js/src/ops.rs b/crates/obscura-js/src/ops.rs
-index f19395d..394032a 100644
+index f19395d..d7161ff 100644
 --- a/crates/obscura-js/src/ops.rs
 +++ b/crates/obscura-js/src/ops.rs
-@@ -1700,6 +1700,23 @@ impl RealmStates {
+@@ -610,6 +610,10 @@ pub struct ObscuraState {
+     /// How many requests this runtime has started, which the settle policy
+     /// samples to tell a request the page just made from a lingering one.
+     pub page_requests_started: Arc<std::sync::atomic::AtomicU64>,
++    /// postMessage transfer lists (MessagePorts) on their way to another
++    /// realm, by id: every realm shares one heap, so a port crosses as itself.
++    pub message_transfers: HashMap<u32, v8::Global<v8::Value>>,
++    pub next_message_transfer: u32,
+     /// Monotonic generation for observable changes to the connected document.
+     /// The browser settle policy samples this to distinguish useful deferred
+     /// rendering work from unrelated long-lived timers.
+@@ -896,6 +900,8 @@ impl ObscuraState {
+             pending_frame_message_bytes: 0,
+             page_in_flight: Arc::new(std::sync::atomic::AtomicU32::new(0)),
+             page_requests_started: Arc::new(std::sync::atomic::AtomicU64::new(0)),
++            message_transfers: HashMap::new(),
++            next_message_transfer: 0,
+             activity_generation: 0,
+             document_generation: 0,
+             base_url_cache: RefCell::new(None),
+@@ -1700,6 +1706,23 @@ impl RealmStates {
              .map(|(_, _, state)| state.clone())
      }
  
@@ -259,7 +446,58 @@ index f19395d..394032a 100644
      pub(crate) fn child_frame_for_node(&self, parent: &SharedState, node: NodeId) -> Option<u32> {
          let generation = parent.borrow().document_generation;
          self.entries.iter().find_map(|(_, id, _)| {
-@@ -9734,7 +9751,7 @@ fn ensure_prepared_geometry(state: &mut ObscuraState) -> Option<&obscura_render:
+@@ -7487,6 +7510,41 @@ fn frame_message_queue_byte_limit() -> usize {
+ // without bound in the one place the heap-limit guard cannot see. Over the cap
+ // the newest message is dropped, keeping the earlier traffic that a widget
+ // handshake actually depends on.
++/// Keeps a postMessage transfer list for the receiving realm, returning its
++/// id for the message to carry. The page's state holds it, whichever realm
++/// sends.
++// ponytail: a list whose message is dropped (a targetOrigin mismatch is
++// checked after the take) is freed at delivery; one never delivered lives
++// until the page navigates. Cap it if pages are found posting in a loop.
++#[op2]
++fn op_transfer_stash<'s, 'i>(
++    scope: &mut v8::PinScope<'s, 'i>,
++    state: &OpState,
++    value: v8::Local<'s, v8::Value>,
++) -> u32 {
++    let page = state.borrow::<SharedState>().clone();
++    let mut page = page.borrow_mut();
++    page.next_message_transfer = page.next_message_transfer.wrapping_add(1).max(1);
++    let id = page.next_message_transfer;
++    page.message_transfers.insert(id, v8::Global::new(scope, value));
++    id
++}
++
++/// Takes back the transfer list `op_transfer_stash` kept, once.
++#[op2]
++fn op_transfer_take<'s, 'i>(
++    scope: &mut v8::PinScope<'s, 'i>,
++    state: &OpState,
++    id: u32,
++) -> v8::Local<'s, v8::Value> {
++    let page = state.borrow::<SharedState>().clone();
++    let taken = page.borrow_mut().message_transfers.remove(&id);
++    match taken {
++        Some(value) => v8::Local::new(scope, &value),
++        None => v8::undefined(scope).into(),
++    }
++}
++
+ #[op2(fast)]
+ fn op_post_frame_message(
+     scope: &mut v8::PinScope,
+@@ -9272,6 +9330,8 @@ pub fn build_extension() -> Extension {
+         op_document_realm_member(),
+         op_register_document_realm(),
+         op_post_frame_message(),
++        op_transfer_stash(),
++        op_transfer_take(),
+         op_sleep(),
+         op_async_runtime_available(),
+         op_posted_task(),
+@@ -9734,7 +9794,7 @@ fn ensure_prepared_geometry(state: &mut ObscuraState) -> Option<&obscura_render:
  /// offset sizes. Keep that narrow distinction so libraries may measure while
  /// composing transforms without rebuilding layout after every write.
  #[cfg(feature = "render")]
@@ -269,7 +507,7 @@ index f19395d..394032a 100644
      target: NodeId,
  ) -> Option<&obscura_render::PreparedRender> {
 diff --git a/crates/obscura-js/src/runtime.rs b/crates/obscura-js/src/runtime.rs
-index e5e0c56..ce34bb8 100644
+index e5e0c56..e89106c 100644
 --- a/crates/obscura-js/src/runtime.rs
 +++ b/crates/obscura-js/src/runtime.rs
 @@ -31,12 +31,27 @@ use crate::ops::{
@@ -331,7 +569,15 @@ index e5e0c56..ce34bb8 100644
      /// Runs `source` inside `realm`, optionally stringifying its completion.
      /// Errors come back as `Err(message)`.
      pub(crate) fn eval_in_realm(
-@@ -1989,6 +2027,80 @@ impl ObscuraJsRuntime {
+@@ -1405,6 +1443,7 @@ impl ObscuraJsRuntime {
+         gs.activity_generation = 0;
+         gs.page_in_flight = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+         gs.page_requests_started = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
++        gs.message_transfers.clear();
+         gs.already_started_scripts.borrow_mut().clear();
+         // A new document owns a fresh retained scene and resource cache.
+         #[cfg(feature = "render")]
+@@ -1989,6 +2028,80 @@ impl ObscuraJsRuntime {
          )
      }
  
@@ -412,7 +658,7 @@ index e5e0c56..ce34bb8 100644
      #[cfg(feature = "render")]
      pub fn screenshot_prepared_with_surface_color(
          &self,
-@@ -1998,6 +2110,7 @@ impl ObscuraJsRuntime {
+@@ -1998,6 +2111,7 @@ impl ObscuraJsRuntime {
      ) -> Option<Vec<u8>> {
          #[cfg(all(feature = "native-webgl", target_os = "linux"))]
          native_canvas::flush_for_capture(&self.state);
@@ -420,7 +666,7 @@ index e5e0c56..ce34bb8 100644
          let mut state = self.state.borrow_mut();
          let effective_base = document_base_url(&state);
          if viewport != state.viewport || base_url != effective_base.as_deref() {
-@@ -2014,7 +2127,7 @@ impl ObscuraJsRuntime {
+@@ -2014,7 +2128,7 @@ impl ObscuraJsRuntime {
                  ..
              } = state;
              let (_, scroll) = resolved_scroll.as_ref()?;
@@ -429,7 +675,7 @@ index e5e0c56..ce34bb8 100644
              obscura_render::screenshot_prepared_with_scroll_and_surface_color_and_canvas_surfaces(
                  dom.as_ref()?,
                  prepared_render.as_mut()?,
-@@ -2089,7 +2202,7 @@ impl ObscuraJsRuntime {
+@@ -2089,7 +2203,7 @@ impl ObscuraJsRuntime {
              let (_, scroll) = resolved_scroll
                  .as_ref()
                  .ok_or(obscura_render::CaptureError::PaintFailed)?;
@@ -438,7 +684,7 @@ index e5e0c56..ce34bb8 100644
              obscura_render::paint_prepared_region_with_scroll_and_surface_color_and_canvas_surfaces(
                  dom.as_ref()
                      .ok_or(obscura_render::CaptureError::PaintFailed)?,
-@@ -2129,7 +2242,7 @@ impl ObscuraJsRuntime {
+@@ -2129,7 +2243,7 @@ impl ObscuraJsRuntime {
              let (_, scroll) = resolved_scroll
                  .as_ref()
                  .ok_or(obscura_render::CaptureError::PaintFailed)?;
@@ -447,7 +693,7 @@ index e5e0c56..ce34bb8 100644
              obscura_render::screenshot_prepared_region_with_scroll_and_backgrounds_and_canvas_surfaces(
                  dom.as_ref()
                      .ok_or(obscura_render::CaptureError::PaintFailed)?,
-@@ -2181,7 +2294,7 @@ impl ObscuraJsRuntime {
+@@ -2181,7 +2295,7 @@ impl ObscuraJsRuntime {
                      element_scroll_offsets,
                      (region.width, region.height),
                  );
@@ -456,7 +702,7 @@ index e5e0c56..ce34bb8 100644
              obscura_render::screenshot_prepared_region_with_scroll_and_backgrounds_and_canvas_surfaces(
                  dom,
                  prepared_render
-@@ -2276,6 +2389,7 @@ impl ObscuraJsRuntime {
+@@ -2276,6 +2390,7 @@ impl ObscuraJsRuntime {
  
      #[cfg(feature = "render")]
      fn seed_shared_render_resource(&mut self, url: String, bytes: Option<std::sync::Arc<[u8]>>) {
@@ -464,7 +710,7 @@ index e5e0c56..ce34bb8 100644
          let mut state = self.state.borrow_mut();
          match bytes {
              Some(bytes) => {
-@@ -2286,6 +2400,44 @@ impl ObscuraJsRuntime {
+@@ -2286,6 +2401,44 @@ impl ObscuraJsRuntime {
          }
      }
  
@@ -509,7 +755,7 @@ index e5e0c56..ce34bb8 100644
      #[cfg(feature = "render")]
      pub fn seed_render_image_resource(
          &mut self,
-@@ -2312,6 +2464,7 @@ impl ObscuraJsRuntime {
+@@ -2312,6 +2465,7 @@ impl ObscuraJsRuntime {
          &mut self, url: String, profile: crate::ops::ImageRequestProfile,
          bytes: Option<std::sync::Arc<[u8]>>, generation: Option<u64>,
      ) {
@@ -517,7 +763,7 @@ index e5e0c56..ce34bb8 100644
          let mut state = self.state.borrow_mut();
          match bytes {
              Some(bytes) if obscura_render::image_intrinsic_dimensions(&bytes).is_some() => {
-@@ -2358,11 +2511,17 @@ impl ObscuraJsRuntime {
+@@ -2358,11 +2512,17 @@ impl ObscuraJsRuntime {
      pub fn take_render_resource_requests(
          &self,
      ) -> Vec<(String, Option<crate::ops::ImageRequestProfile>, bool)> {
@@ -537,7 +783,7 @@ index e5e0c56..ce34bb8 100644
          let mut requests = Vec::new();
          for (url, profile, is_font) in misses {
              // Fetch interception patterns pause requests; they are not a URL
-@@ -2634,6 +2793,8 @@ impl ObscuraJsRuntime {
+@@ -2634,6 +2794,8 @@ impl ObscuraJsRuntime {
              if state.render_resource_rx.is_empty()
                  && state.render_resource_backlog.is_empty()
                  && !state.render_resources.has_sync_misses()
@@ -546,7 +792,7 @@ index e5e0c56..ce34bb8 100644
              {
                  return 0;
              }
-@@ -19388,7 +19549,7 @@ mod tests {
+@@ -19388,7 +19550,7 @@ mod tests {
                  ..
              } = &mut *state;
              let (_, scroll) = resolved_scroll.as_ref().expect("scroll snapshot");

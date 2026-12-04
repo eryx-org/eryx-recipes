@@ -161,6 +161,33 @@ HTML
 expect "$(cmp "$WORK/data/frame.png" "$WORK/data/unframed.png" && echo same)" "same"
 expect "$("${shoot[@]}" file:///data/frame.html --eval 'document.querySelector("iframe").contentWindow.innerWidth + "x" + document.querySelector("iframe").contentWindow.innerHeight')" "200x100"
 
+# What a Grafana Page needs of frames: messages carry a structured clone,
+# so an ArrayBuffer is one in the receiving realm, and transferred
+# MessagePorts, forwarded on by a frame that received them. The page sends
+# a buffer and a port to a sandboxed data: frame, which forwards both to its
+# own, which checks them and answers through the port.
+cat > "$WORK/data/pages.html" <<'HTML'
+<!doctype html><body><script>
+const inner = "\x3cscript>addEventListener('message', (e) => { if (e.source !== parent || e.ports.length !== 1) return; e.ports[0].postMessage((e.data.bytes instanceof ArrayBuffer) + ' ' + new TextDecoder().decode(e.data.bytes)); });\x3c/script>";
+const outer = "\x3cscript>const inner = document.createElement('iframe'); inner.sandbox = 'allow-scripts'; let pending, loaded = false;"
+  + " const go = () => { if (pending && loaded) inner.contentWindow.postMessage(pending.data, '*', [pending.ports[0], pending.data.bytes]); };"
+  + " addEventListener('message', (e) => { if (e.source === parent) { pending = e; go(); } });"
+  + " inner.addEventListener('load', () => { loaded = true; go(); });"
+  + " inner.src = 'data:text/html;charset=utf-8,' + encodeURIComponent(" + JSON.stringify(inner).replace(/</g, '\\x3c') + "); document.body.append(inner);\x3c/script>";
+const frame = document.createElement('iframe');
+frame.sandbox = 'allow-scripts';
+frame.addEventListener('load', () => {
+  const channel = new MessageChannel();
+  channel.port1.onmessage = (e) => { document.title = 'answer: ' + e.data; };
+  const bytes = new TextEncoder().encode('bundle').buffer;
+  frame.contentWindow.postMessage({ bytes }, '*', [channel.port2, bytes]);
+});
+frame.src = 'data:text/html;charset=utf-8,' + encodeURIComponent(outer);
+document.body.append(frame);
+</script></body>
+HTML
+expect "$("${shoot[@]}" file:///data/pages.html --max-wait 10 --eval 'document.title')" "answer: true bundle"
+
 # A text dump leaves out what a browser running scripts never shows.
 cat > "$WORK/data/noscript.html" <<'HTML'
 <!doctype html><body><noscript><p>JavaScript is required</p></noscript><p>shown</p></body>

@@ -59,9 +59,13 @@
 #     gets its iframe's content box as its viewport (and a `resize` event),
 #     its images and fonts load through the page, and its document is
 #     painted where the iframe is, like a canvas. A data: frame's document
-#     loads (upstream only fetches over the network). Masks are searched in
-#     each frame's own realm, so a sandboxed frame the page can't read (a
-#     Grafana Page's) is covered too.
+#     loads (upstream only fetches over the network). Messages between
+#     realms carry a structured clone (an ArrayBuffer arrives as one) and
+#     transferred MessagePorts, where upstream sends JSON and drops ports;
+#     a frame's failing script is reported. Masks are searched in each
+#     frame's own realm, so a sandboxed frame the page can't read is covered
+#     too. Together these are what a Grafana Page, two sandboxed data:
+#     frames deep, needs.
 #
 # It also replaces the Liberation fonts obscura embeds for screenshots.
 # obscura ships Liberation 1.07.4, which is under the Liberation Fonts
