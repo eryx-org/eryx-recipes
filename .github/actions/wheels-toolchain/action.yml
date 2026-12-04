@@ -17,7 +17,7 @@ runs:
     # Rust only builds eryx-precompile, on a cache miss, but installing it
     # just then would need a second mise-action step
     - name: Install mise
-      uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4 # v5.4.0
+      uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
       with:
         version: 2026.11.15
         install_args: rust
@@ -31,7 +31,7 @@ runs:
       shell: bash
       run: echo "uv=$(grep -oP '^uv = "\K[^"]+' mise.toml)" >> "$GITHUB_OUTPUT"
     - name: Install uv
-      uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         version: ${{ steps.tools.outputs.uv }}
 
