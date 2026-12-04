@@ -1,0 +1,30 @@
+# A stand-in for deno_core, with the same crate name, that runs JavaScript on
+# SpiderMonkey instead of V8: V8 has no WebAssembly port, SpiderMonkey does.
+# It implements the part of deno_core's and rusty_v8's API that obscura uses,
+# so obscura's own sources build against it almost unchanged.
+[package]
+name = "deno_core"
+version = "0.412.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+deno_core_macros = { path = "macros" }
+deno_error = "0.7"
+futures = "0.3"
+serde = "1"
+serde_json = "1"
+tokio = { version = "1", features = ["time"] }
+url = "2"
+# SpiderMonkey's wasi build calls encoding_rs's C API.
+encoding_c = "0.9.8"
+encoding_c_mem = "0.2.6"
+# And, built with the Intl API, ICU4X's C API (Intl.Segmenter, calendars).
+icu_capi = { version = "2.0", default-features = false, features = ["calendar", "compiled_data", "segmenter"] }
+
+[build-dependencies]
+cc = "1"

@@ -1,0 +1,268 @@
+diff --git a/crates/obscura-cli/Cargo.toml b/crates/obscura-cli/Cargo.toml
+index 0599517..547551f 100644
+--- a/crates/obscura-cli/Cargo.toml
++++ b/crates/obscura-cli/Cargo.toml
+@@ -35,6 +35,9 @@ url = { workspace = true }
+ serde = { workspace = true }
+ serde_json = { workspace = true }
+ 
++# --mask paints over the screenshot's PNG, with the renderer's own encoder.
++tiny-skia = { workspace = true }
++
+ [target.'cfg(unix)'.dependencies]
+ libc = "0.2"
+ 
+diff --git a/crates/obscura-cli/src/main.rs b/crates/obscura-cli/src/main.rs
+index ff66384..b0f9c4a 100644
+--- a/crates/obscura-cli/src/main.rs
++++ b/crates/obscura-cli/src/main.rs
+@@ -1,4 +1,5 @@
+ mod batch;
++mod mask;
+ 
+ use std::sync::Arc;
+ use std::time::Instant;
+@@ -245,6 +246,18 @@ enum Command {
+         /// Capture the settled page as a PNG. Requires the `render` feature.
+         #[arg(long, short = 's', value_name = "FILE", conflicts_with = "file")]
+         screenshot: Option<std::path::PathBuf>,
++
++        /// Cover what this CSS selector matches with a solid box in the
++        /// screenshot; repeatable, up to 12. Each must match something, in
++        /// the page or a frame, or nothing is written. Password and
++        /// one-time-code inputs, [data-private] and [data-pages-redact] are
++        /// always covered.
++        #[arg(long = "mask", value_name = "SELECTOR", requires = "screenshot")]
++        mask: Vec<String>,
++
++        /// The masks' colour, as #rrggbb or #rgb.
++        #[arg(long, value_name = "COLOR", default_value = "#111111")]
++        mask_color: String,
+     },
+ 
+     Scrape {
+@@ -640,6 +653,8 @@ async fn run_cli() -> anyhow::Result<()> {
+             selector,
+             wait,
+             max_wait,
++            mask,
++            mask_color,
+             timeout,
+             wait_until,
+             user_agent,
+@@ -705,6 +720,7 @@ async fn run_cli() -> anyhow::Result<()> {
+                     args.allow_private_network,
+                     obey_robots,
+                     screenshot,
++                    mask::Masks::new(mask, &mask_color)?,
+                 )
+                 .await?;
+             }
+@@ -1268,6 +1284,7 @@ async fn run_fetch(
+     allow_private_network: bool,
+     obey_robots: bool,
+     screenshot: Option<std::path::PathBuf>,
++    masks: mask::Masks,
+ ) -> anyhow::Result<()> {
+     // Whether the user explicitly passed --dump. With --eval also present this
+     // decides whether we return the eval value or read the page after the
+@@ -1590,8 +1607,10 @@ async fn run_fetch(
+                      }))()",
+                 )
+             });
++            // Found right before the capture, on the same page state.
++            let mask_regions = mask::regions(&mut page, &masks)?;
+             match capture_screenshot(&page) {
+-                Some(bytes) => std::fs::write(path, &bytes)?,
++                Some(bytes) => std::fs::write(path, mask::paint(&bytes, &mask_regions, viewport.0, masks.color)?)?,
+                 None => anyhow::bail!("screenshot failed: page has no DOM to render"),
+             }
+             // A screenshot+eval command used to ignore the expression
+@@ -3203,6 +3222,8 @@ mod tests {
+             output: None,
+             storage_dir: None,
+             screenshot: None,
++            mask: Vec::new(),
++            mask_color: "#111111".to_string(),
+         });
+         assert!(is_quiet_command(&cmd));
+     }
+diff --git a/crates/obscura-cli/src/mask.rs b/crates/obscura-cli/src/mask.rs
+new file mode 100644
+index 0000000..f903fdf
+--- /dev/null
++++ b/crates/obscura-cli/src/mask.rs
+@@ -0,0 +1,173 @@
++//! `--mask`: solid boxes painted over parts of a screenshot.
++//!
++//! The boxes are found in the settled page right before the capture, and
++//! painted into the PNG after it, so nothing on the page (a stacking context,
++//! a dialog in the top layer) can draw over them, and the layout is never
++//! touched. Anything that keeps the regions from being found is an error:
++//! no PNG is written rather than one that may show what it shouldn't.
++
++use anyhow::{anyhow, bail, Context};
++
++/// Covered on every screenshot. They may match nothing.
++pub const PRIVATE_SELECTORS: &[&str] = &[
++    r#"input[type="password"]"#,
++    r#"input[autocomplete="one-time-code"]"#,
++    "[data-private]",
++    "[data-pages-redact]",
++];
++
++/// How many selectors a caller may add.
++pub const MAX_MASKS: usize = 12;
++
++pub struct Masks {
++    /// The caller's selectors, each of which must match something.
++    pub selectors: Vec<String>,
++    pub color: [u8; 3],
++}
++
++impl Masks {
++    pub fn new(selectors: Vec<String>, color: &str) -> anyhow::Result<Self> {
++        if selectors.len() > MAX_MASKS {
++            bail!("at most {MAX_MASKS} --mask selectors, not {}", selectors.len());
++        }
++        Ok(Self { selectors, color: parse_color(color)? })
++    }
++}
++
++fn parse_color(color: &str) -> anyhow::Result<[u8; 3]> {
++    let hex = color.strip_prefix('#').unwrap_or("");
++    let digits: Vec<u8> = hex
++        .chars()
++        .map(|c| c.to_digit(16).map(|d| d as u8))
++        .collect::<Option<_>>()
++        .ok_or_else(|| anyhow!("--mask-color must be #rrggbb or #rgb, not {color:?}"))?;
++    match digits.as_slice() {
++        [r, g, b] => Ok([r * 17, g * 17, b * 17]),
++        [r1, r2, g1, g2, b1, b2] => Ok([r1 * 16 + r2, g1 * 16 + g2, b1 * 16 + b2]),
++        _ => bail!("--mask-color must be #rrggbb or #rgb, not {color:?}"),
++    }
++}
++
++/// The page script: every match's border box, and every descendant's (a
++/// private container's overflowing content is private too), in viewport CSS
++/// pixels, clipped to what is visible. It looks inside open shadow roots and
++/// readable frames; a frame whose document it can't read is covered whole.
++const REGIONS_SCRIPT: &str = r#"((selectors, required) => {
++  const rects = [], counts = selectors.map(() => 0), invalid = new Set();
++  const push = (r, ox, oy, clip) => {
++    const x0 = Math.max(r.left + ox, clip.x0), y0 = Math.max(r.top + oy, clip.y0);
++    const x1 = Math.min(r.right + ox, clip.x1), y1 = Math.min(r.bottom + oy, clip.y1);
++    if (x1 > x0 && y1 > y0) rects.push([x0, y0, x1, y1]);
++  };
++  const visit = (doc, ox, oy, clip) => {
++    const roots = [doc];
++    for (let i = 0; i < roots.length; i++)
++      for (const el of roots[i].querySelectorAll('*')) if (el.shadowRoot) roots.push(el.shadowRoot);
++    selectors.forEach((selector, i) => {
++      for (const root of roots) {
++        let found;
++        try { found = root.querySelectorAll(selector); } catch { invalid.add(selector); return; }
++        for (const el of found) {
++          counts[i]++;
++          push(el.getBoundingClientRect(), ox, oy, clip);
++          for (const inner of el.querySelectorAll('*')) push(inner.getBoundingClientRect(), ox, oy, clip);
++        }
++      }
++    });
++    const view = doc.defaultView || window;
++    for (const root of roots) for (const frame of root.querySelectorAll('iframe, frame')) {
++      const b = frame.getBoundingClientRect(), style = view.getComputedStyle(frame);
++      const left = ox + b.left + frame.clientLeft + (parseFloat(style.paddingLeft) || 0);
++      const top = oy + b.top + frame.clientTop + (parseFloat(style.paddingTop) || 0);
++      const inner = {
++        x0: Math.max(left, clip.x0), y0: Math.max(top, clip.y0),
++        x1: Math.min(ox + b.right, clip.x1), y1: Math.min(oy + b.bottom, clip.y1),
++      };
++      let sub = null;
++      try { sub = frame.contentDocument; } catch {}
++      if (sub && sub.documentElement) visit(sub, left, top, inner);
++      else if (inner.x1 > inner.x0 && inner.y1 > inner.y0) rects.push([inner.x0, inner.y0, inner.x1, inner.y1]);
++    }
++  };
++  visit(document, 0, 0, { x0: 0, y0: 0, x1: innerWidth, y1: innerHeight });
++  return JSON.stringify({
++    rects,
++    unmatched: selectors.filter((s, i) => required[i] && !counts[i]),
++    invalid: [...invalid],
++  });
++})"#;
++
++/// The regions to cover on the page as it is now, as [x0, y0, x1, y1] in
++/// viewport CSS pixels; an error for a caller's selector that is invalid or
++/// matches nothing, or if the page can't be asked.
++pub fn regions(page: &mut obscura_browser::Page, masks: &Masks) -> anyhow::Result<Vec<[f64; 4]>> {
++    let selectors: Vec<&str> = PRIVATE_SELECTORS
++        .iter()
++        .copied()
++        .chain(masks.selectors.iter().map(String::as_str))
++        .collect();
++    let required: Vec<bool> = selectors.iter().enumerate().map(|(i, _)| i >= PRIVATE_SELECTORS.len()).collect();
++    let script = format!(
++        "{REGIONS_SCRIPT}({}, {})",
++        serde_json::to_string(&selectors)?,
++        serde_json::to_string(&required)?
++    );
++    let value = page
++        .evaluate_script(&script)
++        .map_err(|error| anyhow!("could not find the regions to mask: {error}"))?;
++    #[derive(serde::Deserialize)]
++    struct Found {
++        rects: Vec<[f64; 4]>,
++        unmatched: Vec<String>,
++        invalid: Vec<String>,
++    }
++    let found: Found = value
++        .as_str()
++        .and_then(|text| serde_json::from_str(text).ok())
++        .context("could not find the regions to mask")?;
++    if let Some(selector) = found.invalid.first() {
++        bail!("Invalid --mask selector: {selector}");
++    }
++    if let Some(selector) = found.unmatched.first() {
++        bail!("A hidden region is no longer present: {selector}");
++    }
++    Ok(found.rects)
++}
++
++/// `png` with each region filled with `color`. Regions are in CSS pixels of
++/// a viewport `viewport_width` wide, and grow to whole device pixels. The
++/// PNG is re-encoded as the renderer encodes it.
++pub fn paint(png: &[u8], regions: &[[f64; 4]], viewport_width: f32, color: [u8; 3]) -> anyhow::Result<Vec<u8>> {
++    if regions.is_empty() {
++        return Ok(png.to_vec());
++    }
++    let mut pixmap = tiny_skia::Pixmap::decode_png(png).context("could not read the screenshot to mask it")?;
++    let (width, height) = (pixmap.width(), pixmap.height());
++    let scale = f64::from(width) / f64::from(viewport_width.max(1.0));
++    let mut paint = tiny_skia::Paint::default();
++    paint.set_color_rgba8(color[0], color[1], color[2], 255);
++    paint.anti_alias = false;
++    for &[x0, y0, x1, y1] in regions {
++        let clamp = |v: f64, max: u32| (v.max(0.0) as u32).min(max);
++        let (left, top) = (clamp((x0 * scale).floor(), width), clamp((y0 * scale).floor(), height));
++        let (right, bottom) = (clamp((x1 * scale).ceil(), width), clamp((y1 * scale).ceil(), height));
++        if let Some(rect) = tiny_skia::IntRect::from_ltrb(left as i32, top as i32, right as i32, bottom as i32) {
++            pixmap.fill_rect(rect.to_rect(), &paint, tiny_skia::Transform::identity(), None);
++        }
++    }
++    pixmap.encode_png().context("could not write the masked screenshot")
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn colors_parse() {
++        assert_eq!(parse_color("#111111").unwrap(), [17, 17, 17]);
++        assert_eq!(parse_color("#fa0").unwrap(), [255, 170, 0]);
++        assert!(parse_color("111111").is_err());
++        assert!(parse_color("#12345").is_err());
++        assert!(parse_color("#gg0000").is_err());
++    }
++}

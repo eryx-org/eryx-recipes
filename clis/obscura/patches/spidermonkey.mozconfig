@@ -1,0 +1,29 @@
+# SpiderMonkey for WASI, as a static library with the Intl API (ICU).
+#
+# StarlingMonkey's configuration (its cmake/spidermonkey.cmake), which builds
+# without the Intl API, with it turned on: without ICU a page has no `Intl`,
+# no `String.prototype.normalize` and no `\p{...}` in regular expressions.
+# patch-obscura-wasip2.sh exports SM_OBJ and WASI_SDK_PATH for the paths.
+ac_add_options --enable-project=js
+ac_add_options --disable-js-shell
+ac_add_options --target=wasm32-unknown-wasi
+ac_add_options --with-sysroot=$WASI_SDK_PATH/share/wasi-sysroot
+ac_add_options --without-system-zlib
+ac_add_options --with-intl-api
+# WebAssembly has no JIT to offer: the interpreter, with inline caches.
+ac_add_options --disable-jit
+ac_add_options --enable-portable-baseline-interp
+ac_add_options --disable-shared-js
+ac_add_options --disable-shared-memory
+ac_add_options --disable-tests
+ac_add_options --disable-clang-plugin
+ac_add_options --disable-stdcxx-compat
+ac_add_options --disable-debug
+ac_add_options --enable-jitspew
+ac_add_options --enable-js-streams
+ac_add_options --enable-optimize=-O3
+# Objects are LLVM bitcode, which rustc's bundled lld links.
+ac_add_options --enable-lto=thin
+ac_add_options --prefix=$SM_OBJ/dist
+mk_add_options MOZ_OBJDIR=$SM_OBJ
+mk_add_options AUTOCLOBBER=1

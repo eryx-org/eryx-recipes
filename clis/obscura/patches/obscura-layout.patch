@@ -1,0 +1,147 @@
+diff --git a/crates/obscura-render/src/dom.rs b/crates/obscura-render/src/dom.rs
+index 7508946..999539d 100644
+--- a/crates/obscura-render/src/dom.rs
++++ b/crates/obscura-render/src/dom.rs
+@@ -5583,12 +5583,20 @@ fn layout_dom_once(
+                             && rendered_parent(tree, id)
+                                 .and_then(|parent| styles.get(&parent))
+                                 .is_some_and(|parent| {
++                                    let column = matches!(parent.flex_direction, Some(
++                                        taffy::FlexDirection::Column
++                                            | taffy::FlexDirection::ColumnReverse
++                                    ));
++                                    // In a row, an item stretched across the
++                                    // line takes the line's height, which is
++                                    // definite: its children's percentage
++                                    // heights resolve against it.
++                                    let alignment = style.align_self.or(parent.align_items);
++                                    let stretched = alignment.is_none()
++                                        || alignment == Some(taffy::AlignItems::STRETCH);
+                                     parent.display == crate::Display::Flex
+                                         && !parent.internal_flex_container
+-                                        && matches!(parent.flex_direction, Some(
+-                                            taffy::FlexDirection::Column
+-                                                | taffy::FlexDirection::ColumnReverse
+-                                        ))
++                                        && (column || stretched)
+                                 })
+                     });
+             let reused_computed_style = fresh_styles
+@@ -8771,6 +8779,57 @@ fn fixed_grid_tracks(widths: &[f32]) -> Vec<taffy::GridTemplateComponent<String>
+         .collect()
+ }
+ 
++/// Give a full-span column subgrid its parent's columns when those don't
++/// depend on content (lengths, percentages, `fr`): the item is as wide as the
++/// parent's tracks together, so the same track list resolves to the same
++/// columns in it. Data grids lay out each row this way under fixed columns.
++/// Content-sized parents are `apply_full_span_column_subgrids`'s.
++// ponytail: the subgrid's own padding and border aren't taken off its edge
++// tracks, and a subgrid nested in a subgrid isn't followed. Add both if a
++// page needs them.
++fn apply_definite_column_subgrids(
++    tree: &DomTree,
++    taffy_tree: &mut TaffyTree<usize>,
++    taffy_by_dom: &HashMap<NodeId, taffy::NodeId>,
++    styles: &HashMap<NodeId, crate::LayoutStyle>,
++) -> bool {
++    let mut changed = false;
++    for (&dom, style) in styles {
++        let definite = style.display == crate::Display::Grid
++            && !style.grid_template_columns_subgrid
++            && !style.grid_template_columns.is_empty()
++            && style.grid_template_columns.iter().all(|track| {
++                matches!(
++                    track,
++                    taffy::GridTemplateComponent::Single(size)
++                        if !size.min.is_intrinsic() && !size.max.is_intrinsic()
++                )
++            });
++        if !definite {
++            continue;
++        }
++        let Some(parent) = taffy_by_dom.get(&dom).and_then(|node| taffy_tree.style(*node).ok()) else {
++            continue;
++        };
++        let (columns, gap) = (parent.grid_template_columns.clone(), parent.gap.width);
++        for child in tree.children(dom) {
++            if !styles.get(&child).is_some_and(is_full_span_column_subgrid) {
++                continue;
++            }
++            let Some(&node) = taffy_by_dom.get(&child) else { continue };
++            let Ok(current) = taffy_tree.style(node) else { continue };
++            if current.grid_template_columns == columns && current.gap.width == gap {
++                continue;
++            }
++            let mut subgrid = current.clone();
++            subgrid.grid_template_columns = columns.clone();
++            subgrid.gap.width = gap;
++            changed |= taffy_tree.set_style(node, subgrid).is_ok();
++        }
++    }
++    changed
++}
++
+ /// Resolve a safe full-span column-subgrid subset in two passes.
+ ///
+ /// Gecko first collects subgrid descendants into the nearest non-subgridded
+@@ -8874,7 +8933,7 @@ where
+         });
+     }
+ 
+-    let mut changed = false;
++    let mut changed = apply_definite_column_subgrids(tree, taffy_tree, &taffy_by_dom, styles);
+     for plan in plans {
+         let target_track_sum = match taffy_tree.detailed_layout_info(plan.parent) {
+             taffy::tree::DetailedLayoutInfo::Grid(info)
+diff --git a/crates/obscura-render/src/paint.rs b/crates/obscura-render/src/paint.rs
+index bdb49a3..3f160e1 100644
+--- a/crates/obscura-render/src/paint.rs
++++ b/crates/obscura-render/src/paint.rs
+@@ -5663,7 +5663,10 @@ fn paint_laid_dom_scrolled(
+         // List-item marker (bullet or number), drawn in the indent to the left
+         // of the item's content box. `list_style` is inherited and resolved,
+         // so `None` (e.g. a nav `<ul style="list-style:none">`) suppresses it.
+-        if name.local.as_ref() == "li" {
++        // Only a list item has a marker: an `li` whose `display` is flex,
++        // grid or inline (a breadcrumb, a tab bar) is not one. Block stands
++        // for `list-item` here.
++        if name.local.as_ref() == "li" && style.display == crate::Display::Block && !style.is_inline_block {
+             if let Some(marker) = list_marker_text(tree, nid, style.list_style) {
+                 let fsize = style.font_size.unwrap_or(16.0);
+                 let color = style.color.unwrap_or([0, 0, 0, 255]);
+@@ -7352,22 +7355,28 @@ fn paint_box_shadow(
+         let steps: u32 = (blur.ceil() as u32).clamp(2, 24);
+         // Per-layer alpha chosen so `steps` source-over composites reach the target
+         // alpha at the core: 1 - (1 - a)^steps == A  =>  a = 1 - (1 - A)^(1/steps).
+-        let a_frac = color[3] as f32 / 255.0;
++        // Capped below 1: for an opaque shadow colour the formula gives every
++        // layer full alpha, which paints the whole blur radius solid.
++        let a_frac = (color[3] as f32 / 255.0).min(0.98);
+         let per = 1.0 - (1.0 - a_frac).powf(1.0 / steps as f32);
+         let layer_alpha = (per * 255.0).round().clamp(1.0, 255.0) as u8;
+         let layer_color = [color[0], color[1], color[2], layer_alpha];
+         for j in 0..steps {
+-            // j = 0 is the solid core (expansion 0); j = steps-1 reaches the blur
+-            // radius. Larger rects paint first, smaller (more-covered) ones on top.
+-            let e = blur * (j as f32) / ((steps - 1) as f32);
++            // The blur straddles the shadow's edge: half of it inside, half
++            // outside, so the edge itself is at half strength, as a Gaussian
++            // of the CSS blur radius leaves it. j = 0 is the innermost layer.
++            let e = blur * ((j as f32) / ((steps - 1) as f32) - 0.5);
++            if w0 + 2.0 * e <= 0.0 || h0 + 2.0 * e <= 0.0 {
++                continue;
++            }
+             fill_shadow_rect(
+                 &mut shadow_pixmap,
+                 x0 - e - left as f32,
+                 y0 - e - top as f32,
+                 w0 + 2.0 * e,
+                 h0 + 2.0 * e,
+-                rx0 + e,
+-                ry0 + e,
++                (rx0 + e).max(0.0),
++                (ry0 + e).max(0.0),
+                 layer_color,
+                 Some(&shadow_mask),
+             );

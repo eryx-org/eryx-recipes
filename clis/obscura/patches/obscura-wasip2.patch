@@ -1,0 +1,1050 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 41cbd10..319bc99 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -13,7 +13,7 @@ members = [
+     "crates/obscura-webgl",
+     "crates/obscura",
+ ]
+-exclude = ["vendor/taffy", "vendor/cosmic-text", "vendor/wreq-util"]
++exclude = ["vendor/taffy", "vendor/cosmic-text", "vendor/wreq-util", "vendor/deno_core"]
+ 
+ [workspace.package]
+ version = "0.1.0"
+@@ -48,7 +48,7 @@ tokio-tungstenite = "0.26"
+ # (obscura-net/src/cookies.rs) and never uses reqwest's cookie store. Pulling
+ # it in only added the cookie/cookie_store crates, and cookie 0.18.1's blanket
+ # From impl fails to compile under coherence on some toolchains (issue #295).
+-reqwest = { version = "0.12", features = ["gzip", "brotli", "deflate", "rustls-tls", "socks"], default-features = false }
++reqwest = { version = "0.13", features = ["gzip", "brotli", "deflate", "rustls-no-provider", "socks"], default-features = false }
+ serde = { version = "1", features = ["derive"] }
+ serde_json = "1"
+ url = "2.5.9"
+diff --git a/crates/obscura-cdp/src/server.rs b/crates/obscura-cdp/src/server.rs
+index b5b4fee..f7a63bb 100644
+--- a/crates/obscura-cdp/src/server.rs
++++ b/crates/obscura-cdp/src/server.rs
+@@ -638,10 +638,13 @@ pub async fn start_with_serve_options_limit_and_ready_file(
+                                 }
+                             }
+                         }
+-                        #[cfg(not(unix))]
++                        #[cfg(all(not(unix), not(target_os = "wasi")))]
+                         {
+                             let _ = tokio::signal::ctrl_c().await;
+                         }
++                        // WASI has no signals: nothing ever asks for a shutdown.
++                        #[cfg(target_os = "wasi")]
++                        std::future::pending::<()>().await;
+                     });
+                 }
+                 sf.store(true, Ordering::Relaxed);
+@@ -745,7 +748,7 @@ struct ReadyRecord {
+ 
+ fn publish_ready_file(path: &Path, address: SocketAddr) -> anyhow::Result<()> {
+     let record = serde_json::to_vec(&ReadyRecord {
+-        pid: std::process::id(),
++        pid: (if cfg!(target_os = "wasi") { 1 } else { std::process::id() }),
+         host: address.ip().to_string(),
+         port: address.port(),
+         websocket_path: "/devtools/browser",
+diff --git a/crates/obscura-cli/src/main.rs b/crates/obscura-cli/src/main.rs
+index ba9574e..73ee5ef 100644
+--- a/crates/obscura-cli/src/main.rs
++++ b/crates/obscura-cli/src/main.rs
+@@ -4,11 +4,51 @@ use std::sync::Arc;
+ use std::time::Instant;
+ 
+ mod pool;
++mod process;
++
++// tokio runs file operations on its blocking thread pool, and WASI has no
++// threads, so they run in place there.
++#[cfg(not(target_os = "wasi"))]
++use tokio::fs as async_fs;
++#[cfg(target_os = "wasi")]
++mod async_fs {
++    pub async fn write(path: impl AsRef<std::path::Path>, contents: impl AsRef<[u8]>) -> std::io::Result<()> {
++        std::fs::write(path, contents)
++    }
++}
++
++// Likewise tokio's stdout, which writes on that pool.
++#[cfg(not(target_os = "wasi"))]
++fn async_stdout() -> tokio::io::Stdout {
++    tokio::io::stdout()
++}
++#[cfg(target_os = "wasi")]
++fn async_stdout() -> SyncStdout {
++    SyncStdout
++}
++#[cfg(target_os = "wasi")]
++struct SyncStdout;
++#[cfg(target_os = "wasi")]
++impl tokio::io::AsyncWrite for SyncStdout {
++    fn poll_write(
++        self: std::pin::Pin<&mut Self>,
++        _cx: &mut std::task::Context<'_>,
++        buf: &[u8],
++    ) -> std::task::Poll<std::io::Result<usize>> {
++        std::task::Poll::Ready(std::io::Write::write(&mut std::io::stdout(), buf))
++    }
++    fn poll_flush(self: std::pin::Pin<&mut Self>, _cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
++        std::task::Poll::Ready(std::io::Write::flush(&mut std::io::stdout()))
++    }
++    fn poll_shutdown(self: std::pin::Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
++        self.poll_flush(cx)
++    }
++}
+ 
+ use clap::{Parser, Subcommand};
+ use obscura_browser::{BrowserContext, Page};
+ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+-use tokio::process::Command as TokioCommand;
++use crate::process::Command as TokioCommand;
+ use tokio::time::{timeout, Duration};
+ 
+ #[derive(Parser)]
+@@ -401,8 +441,16 @@ fn effective_v8_flags(user: Option<&str>) -> String {
+     }
+ }
+ 
++#[cfg(not(target_os = "wasi"))]
+ const CLI_STACK_BYTES: usize = 512 * 1024 * 1024;
+ 
++// WASI has no threads. The stack is the linker's `stack-size` there.
++#[cfg(target_os = "wasi")]
++fn main() -> anyhow::Result<()> {
++    run_cli()
++}
++
++#[cfg(not(target_os = "wasi"))]
+ fn main() -> anyhow::Result<()> {
+     std::thread::Builder::new()
+         .name("obscura-main".to_string())
+@@ -714,7 +762,7 @@ async fn run_cli() -> anyhow::Result<()> {
+ }
+ 
+ async fn wait_for_serve_worker(
+-    child: &mut tokio::process::Child,
++    child: &mut crate::process::Child,
+     port: u16,
+     deadline: tokio::time::Instant,
+ ) -> anyhow::Result<()> {
+@@ -749,7 +797,7 @@ async fn respawn_worker(
+     make_cmd: &WorkerCommand,
+     max_connections: Option<usize>,
+     stop: &tokio::sync::watch::Receiver<()>,
+-) -> Option<tokio::process::Child> {
++) -> Option<crate::process::Child> {
+     loop {
+         // ponytail: fixed retry bounds crash loops; add backoff if
+         // persistently failing worker configurations need it.
+@@ -783,7 +831,7 @@ async fn respawn_worker(
+ /// Let a replaced worker finish its live connections, then kill it. On
+ /// shutdown it is stopped like the active workers.
+ async fn drain_worker(
+-    mut child: tokio::process::Child,
++    mut child: crate::process::Child,
+     old: Arc<pool::Worker>,
+     timeout: Duration,
+     mut stop: tokio::sync::watch::Receiver<()>,
+@@ -811,7 +859,7 @@ async fn drain_worker(
+ 
+ async fn supervise_worker(
+     slot: Arc<pool::Slot>,
+-    mut child: tokio::process::Child,
++    mut child: crate::process::Child,
+     make_cmd: WorkerCommand,
+     policy: pool::RecyclePolicy,
+     drain_timeout: Duration,
+@@ -1152,17 +1200,22 @@ fn shutdown_signal() -> std::io::Result<impl std::future::Future<Output = ()>> {
+             }
+         })
+     }
+-    #[cfg(not(unix))]
++    #[cfg(all(not(unix), not(target_os = "wasi")))]
+     {
+         Ok(async {
+             let _ = tokio::signal::ctrl_c().await;
+         })
+     }
++    // WASI has no signals: nothing ever asks for a shutdown.
++    #[cfg(target_os = "wasi")]
++    {
++        Ok(std::future::pending::<()>())
++    }
+ }
+ 
+ /// Ask a worker to exit (SIGTERM lets it flush cookies), then kill it if it is
+ /// still running after a short grace period.
+-async fn stop_worker(child: &mut tokio::process::Child) {
++async fn stop_worker(child: &mut crate::process::Child) {
+     #[cfg(unix)]
+     if let Some(pid) = child.id() {
+         // SAFETY: plain signal send to a child we still own (not yet reaped).
+@@ -1313,6 +1366,8 @@ async fn run_fetch(
+     // fetch can never wedge the worker, a daemon thread force-exits if the whole
+     // operation overruns navigation + every configured settle pass + grace. A
+     // normal fetch returns first and the process exits before this fires.
++    // WASI has no threads for the watchdog; the host bounds the run there.
++    #[cfg(not(target_os = "wasi"))]
+     {
+         let settle_passes = if eval_at_capture_boundary {
+             1 + u64::from(controlled_scroll_request.is_some())
+@@ -1790,11 +1845,11 @@ async fn run_batch_fetch(
+     }
+ 
+     if let Some(path) = output {
+-        tokio::fs::write(&path, out.as_bytes())
++        async_fs::write(&path, out.as_bytes())
+             .await
+             .map_err(|e| anyhow::anyhow!("Failed to write {}: {}", path.display(), e))?;
+     } else {
+-        let mut stdout = tokio::io::stdout();
++        let mut stdout = async_stdout();
+         stdout
+             .write_all(out.as_bytes())
+             .await
+@@ -1836,7 +1891,7 @@ async fn write_or_print(
+     output: Option<&std::path::PathBuf>,
+ ) -> anyhow::Result<()> {
+     if let Some(path) = output {
+-        tokio::fs::write(path, content)
++        async_fs::write(path, content)
+             .await
+             .map_err(|e| anyhow::anyhow!("Failed to write {}: {}", path.display(), e))?;
+     } else {
+@@ -1850,13 +1905,13 @@ async fn write_or_print_bytes(
+     output: Option<&std::path::PathBuf>,
+ ) -> anyhow::Result<()> {
+     if let Some(path) = output {
+-        tokio::fs::write(path, bytes)
++        async_fs::write(path, bytes)
+             .await
+             .map_err(|e| anyhow::anyhow!("Failed to write {}: {}", path.display(), e))?;
+     } else {
+         // Write raw bytes to stdout — never println! (would append a newline
+         // and break binary payloads like JPEG/PNG).
+-        let mut stdout = tokio::io::stdout();
++        let mut stdout = async_stdout();
+         stdout_write_result(stdout.write_all(bytes).await)?;
+         stdout_write_result(stdout.flush().await)?;
+     }
+diff --git a/crates/obscura-cli/src/process.rs b/crates/obscura-cli/src/process.rs
+new file mode 100644
+index 0000000..81cbac0
+--- /dev/null
++++ b/crates/obscura-cli/src/process.rs
+@@ -0,0 +1,71 @@
++//! Child processes, where the platform has them.
++//!
++//! WASI has none. There, spawning fails with `Unsupported`, which the callers
++//! already report: `scrape` and `serve --workers` run their work in child
++//! processes and so say they cannot start one.
++
++#[cfg(not(target_os = "wasi"))]
++pub use tokio::process::*;
++
++#[cfg(target_os = "wasi")]
++pub use unsupported::*;
++
++#[cfg(target_os = "wasi")]
++mod unsupported {
++    use std::ffi::OsStr;
++    use std::io;
++    use std::process::{ExitStatus, Stdio};
++
++    pub type ChildStdin = tokio::io::Sink;
++    pub type ChildStdout = tokio::io::Empty;
++
++    pub struct Command;
++
++    impl Command {
++        pub fn new<S: AsRef<OsStr>>(_program: S) -> Self {
++            Command
++        }
++        pub fn arg<S: AsRef<OsStr>>(&mut self, _arg: S) -> &mut Self {
++            self
++        }
++        pub fn env<K: AsRef<OsStr>, V: AsRef<OsStr>>(&mut self, _key: K, _value: V) -> &mut Self {
++            self
++        }
++        pub fn stdin<T: Into<Stdio>>(&mut self, _cfg: T) -> &mut Self {
++            self
++        }
++        pub fn stdout<T: Into<Stdio>>(&mut self, _cfg: T) -> &mut Self {
++            self
++        }
++        pub fn stderr<T: Into<Stdio>>(&mut self, _cfg: T) -> &mut Self {
++            self
++        }
++        pub fn kill_on_drop(&mut self, _kill: bool) -> &mut Self {
++            self
++        }
++        pub fn spawn(&mut self) -> io::Result<Child> {
++            Err(io::Error::new(io::ErrorKind::Unsupported, "this build cannot start child processes"))
++        }
++    }
++
++    /// Never constructed: `spawn` always fails.
++    pub struct Child {
++        pub stdin: Option<ChildStdin>,
++        pub stdout: Option<ChildStdout>,
++    }
++
++    impl Child {
++        pub fn id(&self) -> Option<u32> {
++            None
++        }
++        pub async fn kill(&mut self) -> io::Result<()> {
++            Ok(())
++        }
++        pub async fn wait(&mut self) -> io::Result<ExitStatus> {
++            Err(io::Error::new(io::ErrorKind::Unsupported, "no child process"))
++        }
++        pub fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
++            Err(io::Error::new(io::ErrorKind::Unsupported, "no child process"))
++        }
++    }
++}
+diff --git a/crates/obscura-js/Cargo.toml b/crates/obscura-js/Cargo.toml
+index 330b77f..38962a6 100644
+--- a/crates/obscura-js/Cargo.toml
++++ b/crates/obscura-js/Cargo.toml
+@@ -18,13 +18,11 @@ render = ["dep:obscura-render", "obscura-render/paint"]
+ # Experimental WebGL1; runtime activation also requires OBSCURA_WEBGL_ENABLE=1.
+ native-webgl = ["render", "dep:obscura-webgl"]
+ 
+-[build-dependencies]
+-deno_core = "0.412"
+ 
+ [dependencies]
+ obscura-dom = { workspace = true }
+ obscura-net = { workspace = true }
+-deno_core = "0.412"
++deno_core = { path = "../../vendor/deno_core" }
+ tokio = { workspace = true }
+ serde = { workspace = true }
+ serde_json = { workspace = true }
+diff --git a/crates/obscura-js/build.rs b/crates/obscura-js/build.rs
+index 3acb647..3ac2d0e 100644
+--- a/crates/obscura-js/build.rs
++++ b/crates/obscura-js/build.rs
+@@ -1,287 +1,20 @@
++//! Writes the bootstrap script where the runtime embeds it.
++//!
++//! On V8 this built a heap snapshot of the evaluated bootstrap. The
++//! SpiderMonkey runtime has no snapshots: its "snapshot" is the script's
++//! source, which it evaluates in each new context.
+ use std::path::PathBuf;
+-use std::process::Command;
+ 
+ fn main() {
+     println!("cargo:rustc-check-cfg=cfg(obscura_external_bootstrap)");
+     println!("cargo:rerun-if-changed=js/bootstrap.js");
+     println!("cargo:rerun-if-changed=js/indexed_db.js");
+     println!("cargo:rerun-if-changed=build.rs");
+-
+-    let out_dir = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+-    let snapshot_path = out_dir.join("OBSCURA_SNAPSHOT.bin");
+-
+-    // Detect cross-compilation: build script runs on host, target differs.
+-    let target = std::env::var("TARGET").unwrap_or_default();
+-    let host = std::env::var("HOST").unwrap_or_default();
+-    let is_cross = target != host;
+-
+-    let native_webgl = if std::env::var_os("CARGO_FEATURE_NATIVE_WEBGL").is_some()
+-        && std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+-    {
+-        println!("cargo:rerun-if-changed=js/webgl.js");
+-        std::fs::read_to_string("js/webgl.js").expect("Failed to read WebGL bootstrap")
+-    } else {
+-        String::new()
+-    };
+-    let native_webgl = native_webgl.replace("/* NATIVE_FUNCTION_INTRINSIC */", "");
+-    let bootstrap_source = include_str!("js/bootstrap.js")
++    let source = include_str!("js/bootstrap.js")
+         .replace("/* INDEXED_DB */", include_str!("js/indexed_db.js"))
+-        .replace("/* NATIVE_WEBGL */", &native_webgl);
+-    let bootstrap_js = bootstrap_source.as_str();
+-
+-    if is_cross {
+-        // Cross-compilation: the host V8 (linked into this build script) produces
+-        // snapshots for the host architecture, which crash on the target when
+-        // deserializing due to architecture-specific heap layout differences.
+-        //
+-        // Solution: use the target-specific `mksnapshot` tool (built by V8's GN
+-        // build system) which runs on the host but generates snapshots for the
+-        // target architecture. Then wrap the raw blob in deno_core's format.
+-        eprintln!("[obscura-js build.rs] Cross-compilation detected (host={host}, target={target})");
+-        eprintln!("[obscura-js build.rs] Using cross-mksnapshot for target-compatible snapshot");
+-
+-        // Locate the cross-mksnapshot binary.
+-        // OUT_DIR is under target/<triple>/<profile>/build/obscura-js-*/out,
+-        // so the GN output directory is 4 levels up.
+-        let target_dir = out_dir
+-            .parent() // build/obscura-js-*/
+-            .and_then(|p| p.parent()) // build/
+-            .and_then(|p| p.parent()) // <profile>/
+-            .and_then(|p| p.parent()) // <triple>/
+-            .expect("Cannot determine target directory from OUT_DIR");
+-
+-        let profile = if std::env::var("PROFILE").unwrap_or_default() == "release" {
+-            "release"
+-        } else {
+-            "debug"
+-        };
+-
+-        // The cross-mksnapshot lives in gn_out/clang_x64_v8_arm64/ (or similar).
+-        // Try known paths.
+-        let cross_mksnapshot = find_cross_mksnapshot(target_dir, &target, profile);
+-        let cross_mksnapshot = match cross_mksnapshot {
+-            Some(p) => {
+-                eprintln!("[obscura-js build.rs] Found cross-mksnapshot: {}", p.display());
+-                p
+-            }
+-            None => {
+-                // Fallback: use host V8 (will produce wrong-arch snapshot).
+-                eprintln!("[obscura-js build.rs] WARNING: cross-mksnapshot not found, falling back to host V8 snapshot");
+-                eprintln!("[obscura-js build.rs] The snapshot may crash on the target device!");
+-                generate_host_snapshot(bootstrap_js, &snapshot_path);
+-                return;
+-            }
+-        };
+-
+-        // Step 1: Generate a host snapshot to extract the deno_core sidecar data.
+-        // The sidecar contains only fixed-size types (i32, u32, String, Vec) so it
+-        // is architecture-independent and can be reused with the target blob.
+-        eprintln!("[obscura-js build.rs] Extracting deno_core sidecar from host snapshot...");
+-        let host_bootstrap = bootstrap_js.to_string();
+-        let host_output = deno_core::snapshot::create_snapshot(
+-            deno_core::snapshot::CreateSnapshotOptions {
+-                cargo_manifest_dir: env!("CARGO_MANIFEST_DIR"),
+-                startup_snapshot: None,
+-                skip_op_registration: true,
+-                extensions: vec![],
+-                extension_transpiler: None,
+-                with_runtime_cb: Some(Box::new(move |runtime| {
+-                    runtime
+-                        .execute_script("<obscura:bootstrap>", host_bootstrap.clone())
+-                        .expect("bootstrap.js should not fail during snapshot creation");
+-                })),
+-            },
+-            None,
+-        )
+-        .expect("Failed to create host snapshot for sidecar extraction");
+-
+-        // Decompose the host snapshot: [v8_blob][sidecar][8-byte v8_blob_len]
+-        let host_data = &*host_output.output;
+-        let ulen = std::mem::size_of::<usize>();
+-        let v8_blob_len = usize::from_le_bytes(
+-            host_data[host_data.len() - ulen..]
+-                .try_into()
+-                .unwrap(),
+-        );
+-        let sidecar = &host_data[v8_blob_len..host_data.len() - ulen];
+-
+-        // Step 2: Run cross-mksnapshot to generate the target-architecture raw blob.
+-        eprintln!("[obscura-js build.rs] Running cross-mksnapshot for target architecture...");
+-        let raw_blob_path = out_dir.join("cross_raw_blob.bin");
+-        let bootstrap_path = out_dir.join("bootstrap.js");
+-        std::fs::write(&bootstrap_path, bootstrap_js).expect("Failed to write bootstrap.js");
+-
+-        let status = Command::new(&cross_mksnapshot)
+-            .arg(format!("--startup-blob={}", raw_blob_path.display()))
+-            .arg("--target_arch=arm64")
+-            .arg("--target_os=android")
+-            .arg(&bootstrap_path)
+-            .status()
+-            .expect("Failed to run cross-mksnapshot");
+-        assert!(status.success(), "cross-mksnapshot failed with status: {status}");
+-
+-        let mut raw_blob = std::fs::read(&raw_blob_path).expect("Failed to read cross-mksnapshot output");
+-
+-        // Step 3: Patch the snapshot version in the raw blob header.
+-        // mksnapshot produces version 1 (no external refs), but the target V8
+-        // (built with SnapshotCreator) expects version 2 (with external refs).
+-        // The actual serialized heap data is compatible; only the version tag differs.
+-        let expected_version: u32 = u32::from_le_bytes(
+-            host_data[0..4].try_into().unwrap(),
+-        );
+-        let raw_version: u32 = u32::from_le_bytes(
+-            raw_blob[0..4].try_into().unwrap(),
+-        );
+-        if raw_version != expected_version {
+-            eprintln!(
+-                "[obscura-js build.rs] Patching snapshot version: {} -> {}",
+-                raw_version, expected_version
+-            );
+-            raw_blob[0..4].copy_from_slice(&expected_version.to_le_bytes());
+-        }
+-
+-        // Step 4: Combine the patched raw blob with the extracted sidecar.
+-        let mut combined = Vec::with_capacity(raw_blob.len() + sidecar.len() + ulen);
+-        combined.extend_from_slice(&raw_blob);
+-        combined.extend_from_slice(sidecar);
+-        combined.extend_from_slice(&(raw_blob.len() as u64).to_le_bytes());
+-
+-        std::fs::write(&snapshot_path, &combined).expect("Failed to write cross-compiled snapshot");
+-        eprintln!(
+-            "[obscura-js build.rs] Cross-compiled snapshot written: {} bytes (v8_blob={}, sidecar={})",
+-            combined.len(),
+-            raw_blob.len(),
+-            sidecar.len()
+-        );
+-
+-        println!(
+-            "cargo:rustc-env=OBSCURA_SNAPSHOT_PATH={}",
+-            snapshot_path.display()
+-        );
+-
+-        // Mark bootstrap.js as a dependency.
+-        println!("cargo:rerun-if-changed=js/bootstrap.js");
+-    } else {
+-        // Native build: use the host V8 directly (snapshot matches the target).
+-        generate_host_snapshot(bootstrap_js, &snapshot_path);
+-    }
+-}
+-
+-/// Generate a snapshot using the host V8 (for native builds or as fallback).
+-fn generate_host_snapshot(bootstrap_js: &str, snapshot_path: &PathBuf) {
+-    assert!(bootstrap_js.is_ascii(), "bootstrap source must be ASCII; use Unicode escapes in literals");
+-    // Compiler intrinsics are confined to this build process and an unretained hook.
+-    deno_core::v8::V8::set_flags_from_string("--allow-natives-syntax");
+-    let compiler = r#""use strict";
+-Object.defineProperty(globalThis, '__obscura_snapshot_compile', {
+-  configurable: true,
+-  value(helpers) {
+-    const functions = new Set(helpers);
+-    const targets = [
+-      [Node, ['nodeType', 'textContent', 'parentNode', 'isConnected', 'getRootNode', 'appendChild', 'insertBefore']],
+-      [Element, ['tagName', 'innerHTML', 'getAttribute', 'setAttribute', 'querySelector', 'querySelectorAll', 'id']],
+-      [Document, ['documentElement', 'getElementById', 'querySelector', 'querySelectorAll', 'createElement', 'createTextNode']],
+-      [HTMLImageElement, ['src']],
+-      [Response, ['text', 'json']],
+-      [Headers, ['get', 'set']],
+-      [URL, ['href', 'toString']],
+-    ];
+-    for (const [constructor, names] of targets) {
+-      functions.add(constructor);
+-      for (const name of names) {
+-        const descriptor = Object.getOwnPropertyDescriptor(constructor.prototype, name);
+-        if (!descriptor) throw Error('Missing snapshot member: ' + constructor.name + '.' + name);
+-        for (const fn of [descriptor.value, descriptor.get, descriptor.set]) {
+-          if (typeof fn === 'function') functions.add(fn);
+-        }
+-      }
+-    }
+-    for (const fn of functions) %EnsureFeedbackVectorForFunction(fn);
+-  },
+-});
+-"#;
+-    let bootstrap_js = format!("{compiler}{bootstrap_js}");
+-    let output = deno_core::snapshot::create_snapshot(
+-        deno_core::snapshot::CreateSnapshotOptions {
+-            cargo_manifest_dir: env!("CARGO_MANIFEST_DIR"),
+-            startup_snapshot: None,
+-            skip_op_registration: true,
+-            // Extension sources are stored once outside V8's heap, not copied into every isolate.
+-            extensions: vec![deno_core::Extension {
+-                name: "obscura_bootstrap",
+-                js_files: vec![deno_core::ExtensionFileSource::new_computed(
+-                    "<obscura:bootstrap>", bootstrap_js.into(),
+-                )].into(),
+-                ..Default::default()
+-            }],
+-            extension_transpiler: None,
+-            with_runtime_cb: Some(Box::new(|runtime| {
+-                runtime.execute_script("<obscura:snapshot-check>",
+-                    "if ('__obscura_snapshot_compile' in globalThis) throw Error('Snapshot compiler hook was retained');")
+-                    .expect("snapshot compiler hook must not reach page realms");
+-            })),
+-        },
+-        None,
+-    )
+-    .expect("Failed to create V8 snapshot");
+-
+-    std::fs::write(&snapshot_path, &*output.output).expect("Failed to write snapshot");
+-    println!("cargo:rustc-cfg=obscura_external_bootstrap");
+-    println!(
+-        "cargo:rustc-env=OBSCURA_SNAPSHOT_PATH={}",
+-        snapshot_path.display()
+-    );
+-
+-    for file in &output.files_loaded_during_snapshot {
+-        println!("cargo:rerun-if-changed={}", file.display());
+-    }
+-}
+-
+-/// Find the cross-mksnapshot binary for the target architecture.
+-fn find_cross_mksnapshot(target_dir: &std::path::Path, target: &str, profile: &str) -> Option<PathBuf> {
+-    let gn_out = target_dir.join(profile).join("gn_out");
+-
+-    // Determine the cross directory name based on host and target architectures.
+-    // Common patterns: clang_x64_v8_arm64, clang_x64_v8_arm, etc.
+-    let host_arch = if cfg!(target_arch = "x86_64") {
+-        "x64"
+-    } else if cfg!(target_arch = "aarch64") {
+-        "arm64"
+-    } else {
+-        "unknown"
+-    };
+-
+-    let target_v8_arch = if target.contains("aarch64") || target.contains("arm64") {
+-        "arm64"
+-    } else if target.contains("x86_64") || target.contains("x64") {
+-        "x64"
+-    } else if target.contains("arm") {
+-        "arm"
+-    } else if target.contains("x86") {
+-        "x86"
+-    } else {
+-        "unknown"
+-    };
+-
+-    // Try the cross directory first (e.g., clang_x64_v8_arm64)
+-    let cross_dir_name = format!("clang_{host_arch}_v8_{target_v8_arch}");
+-    let cross_mksnapshot = gn_out.join(&cross_dir_name).join("mksnapshot");
+-    if cross_mksnapshot.exists() {
+-        return Some(cross_mksnapshot);
+-    }
+-
+-    // Try without the host arch prefix (e.g., just clang_x64_v8_arm64)
+-    for entry in std::fs::read_dir(&gn_out).ok()? {
+-        let entry = entry.ok()?;
+-        let name = entry.file_name();
+-        let name_str = name.to_string_lossy();
+-        if name_str.starts_with("clang_") && name_str.contains(&format!("v8_{target_v8_arch}")) {
+-            let candidate = entry.path().join("mksnapshot");
+-            if candidate.exists() {
+-                return Some(candidate);
+-            }
+-        }
+-    }
+-
+-    None
++        .replace("/* NATIVE_WEBGL */", "")
++        .replace("/* NATIVE_FUNCTION_INTRINSIC */", "");
++    let path = PathBuf::from(std::env::var("OUT_DIR").unwrap()).join("bootstrap.js");
++    std::fs::write(&path, source).expect("Failed to write bootstrap.js");
++    println!("cargo:rustc-env=OBSCURA_SNAPSHOT_PATH={}", path.display());
+ }
+diff --git a/crates/obscura-js/js/bootstrap.js b/crates/obscura-js/js/bootstrap.js
+index 3193764..d436116 100644
+--- a/crates/obscura-js/js/bootstrap.js
++++ b/crates/obscura-js/js/bootstrap.js
+@@ -13522,7 +13522,7 @@ function _structuredClone(value, seen) {
+     seen.set(value, copy);
+     return copy;
+   }
+-  if (value instanceof SharedArrayBuffer) {
++  if (typeof SharedArrayBuffer === 'function' && value instanceof SharedArrayBuffer) {
+     return value; // transferable, not copyable
+   }
+   if (value instanceof Date) return new Date(value.getTime());
+diff --git a/crates/obscura-js/src/cdp_watchdog.rs b/crates/obscura-js/src/cdp_watchdog.rs
+index 77022ae..46e577f 100644
+--- a/crates/obscura-js/src/cdp_watchdog.rs
++++ b/crates/obscura-js/src/cdp_watchdog.rs
+@@ -96,15 +96,21 @@ fn shared() -> &'static Arc<Shared> {
+             state: Mutex::new((HashMap::new(), 0)),
+             cv: Condvar::new(),
+         });
+-        let worker = s.clone();
+-        std::thread::Builder::new()
+-            .name("cdp-watchdog".into())
+-            .spawn(move || watchdog_loop(worker))
+-            .expect("spawn cdp watchdog");
++        // WASI has no threads, so no watchdog runs: deadlines are recorded
++        // and never fire. The host bounds a run there.
++        #[cfg(not(target_os = "wasi"))]
++        {
++            let worker = s.clone();
++            std::thread::Builder::new()
++                .name("cdp-watchdog".into())
++                .spawn(move || watchdog_loop(worker))
++                .expect("spawn cdp watchdog");
++        }
+         s
+     })
+ }
+ 
++#[cfg_attr(target_os = "wasi", expect(dead_code, reason = "only the watchdog thread runs it, and WASI has none"))]
+ fn watchdog_loop(s: Arc<Shared>) {
+     let mut guard = s.state.lock().unwrap();
+     loop {
+diff --git a/crates/obscura-js/src/ops.rs b/crates/obscura-js/src/ops.rs
+index 63b4874..202e367 100644
+--- a/crates/obscura-js/src/ops.rs
++++ b/crates/obscura-js/src/ops.rs
+@@ -4240,6 +4240,7 @@ fn build_request_client(proxy_url: Option<&str>) -> Result<reqwest::Client, Stri
+     // send().await errors, which op_fetch_url propagates and the fetch shim turns
+     // into an XHR `error`/`loadend`. 30s matches the other clients in the
+     // workspace; OBSCURA_FETCH_TIMEOUT_MS overrides it for tighter cloud limits.
++    obscura_net::install_tls_provider();
+     let mut builder = reqwest::Client::builder()
+         .redirect(reqwest::redirect::Policy::none())
+         .timeout(fetch_timeout())
+@@ -7643,52 +7644,66 @@ pub(crate) fn document_realm<'s, 'i>(
+     Some((owner, members))
+ }
+ 
+-fn select_index_callback<'s, 'i>(
+-    scope: &mut v8::PinScope<'s, 'i>,
+-    object: v8::Local<'_, v8::Object>,
+-    data: v8::Local<'_, v8::Value>,
+-    field: u32,
+-    args: &[v8::Local<'s, v8::Value>],
+-) -> Option<v8::Local<'s, v8::Value>> {
+-    let data = v8::Local::new(scope, data);
+-    let callback = v8::Local::<v8::Array>::try_from(data).ok()
+-        .and_then(|values| values.get_index(scope, field))
+-        .and_then(|value| v8::Local::<v8::Function>::try_from(value).ok());
+-    let Some(callback) = callback else {
+-        if let Some(message) = v8::String::new(scope, "Invalid native select") {
+-            let error = v8::Exception::type_error(scope, message);
+-            scope.throw_exception(error);
+-        }
+-        return None;
+-    };
+-    callback.call(scope, object.into(), args)
+-}
+-
+-fn select_index_values<'s, 'i>(
+-    scope: &mut v8::PinScope<'s, 'i>,
+-    object: v8::Local<'_, v8::Object>,
+-    data: v8::Local<'_, v8::Value>,
+-) -> Option<v8::Local<'s, v8::Array>> {
+-    let value = select_index_callback(scope, object, data, 0, &[])?;
+-    if let Ok(values) = v8::Local::<v8::Array>::try_from(value) { return Some(values); }
+-    if let Some(message) = v8::String::new(scope, "Invalid native select options") {
+-        let error = v8::Exception::type_error(scope, message);
+-        scope.throw_exception(error);
+-    }
+-    None
+-}
+-
+-fn select_allocator(
+-    scope: &mut v8::PinScope,
+-    args: v8::FunctionCallbackArguments,
+-    _rv: v8::ReturnValue,
+-) {
+-    if args.is_construct_call() { return; }
+-    if let Some(message) = v8::String::new(scope, "Illegal constructor") {
+-        let error = v8::Exception::type_error(scope, message);
+-        scope.throw_exception(error);
+-    }
+-}
++/// The constructor of native `<select>` wrappers, whose instances answer
++/// indexed access (`select[0]`) from the live option list.
++///
++/// V8 does this with indexed property interceptors on a function template.
++/// SpiderMonkey's embedding API has no equivalent that an op can build, so
++/// the instance is a Proxy with the same behaviour: `refresh` returns the
++/// current options and `setter` assigns one.
++const SELECT_ALLOCATOR: &str = r#"(function (refresh, setter) {
++  const proxies = new WeakMap();
++  const index = (key) => typeof key === "string" && /^(0|[1-9]\d*)$/.test(key) && Number(key) < 4294967295 ? Number(key) : -1;
++  const values = (target) => {
++    const options = refresh.call(proxies.get(target));
++    if (!Array.isArray(options)) throw new TypeError("Invalid native select options");
++    return options;
++  };
++  const handler = {
++    get(target, key, receiver) {
++      const i = index(key);
++      if (i >= 0) { const options = values(target); if (i < options.length) return options[i]; }
++      return Reflect.get(target, key, receiver);
++    },
++    set(target, key, value, receiver) {
++      const i = index(key);
++      if (i >= 0) { setter.call(proxies.get(target), i, value); return true; }
++      return Reflect.set(target, key, value, receiver);
++    },
++    has(target, key) {
++      const i = index(key);
++      return (i >= 0 && i < values(target).length) || Reflect.has(target, key);
++    },
++    defineProperty(target, key, descriptor) {
++      const i = index(key);
++      if (i < 0) return Reflect.defineProperty(target, key, descriptor);
++      if (!("get" in descriptor) && !("set" in descriptor)) setter.call(proxies.get(target), i, descriptor.value);
++      return true;
++    },
++    deleteProperty(target, key) {
++      const i = index(key);
++      return i >= 0 ? i >= values(target).length : Reflect.deleteProperty(target, key);
++    },
++    ownKeys(target) {
++      return [...values(target).keys()].map(String).concat(Reflect.ownKeys(target));
++    },
++    getOwnPropertyDescriptor(target, key) {
++      const i = index(key);
++      if (i >= 0) {
++        const options = values(target);
++        if (i < options.length) return { value: options[i], writable: true, enumerable: true, configurable: true };
++      }
++      return Reflect.getOwnPropertyDescriptor(target, key);
++    },
++  };
++  return function () {
++    if (!new.target) throw new TypeError("Illegal constructor");
++    this._nid = 0;
++    const proxy = new Proxy(this, handler);
++    proxies.set(this, proxy);
++    return proxy;
++  };
++})"#;
+ 
+ #[op2(reentrant)]
+ fn op_create_select_allocator<'s, 'i>(
+@@ -7697,77 +7712,19 @@ fn op_create_select_allocator<'s, 'i>(
+     refresh: v8::Local<'s, v8::Function>,
+     setter: v8::Local<'s, v8::Function>,
+ ) -> Result<v8::Local<'s, v8::Function>, deno_error::JsErrorBox> {
++    let failed = || deno_error::JsErrorBox::generic("Could not create native select constructor");
+     let context = prototype.get_creation_context(scope)
+         .ok_or_else(|| deno_error::JsErrorBox::type_error("Invalid select creation realm"))?;
+     let scope = &mut v8::ContextScope::new(scope, context);
+-    let key = v8::String::new(scope, "_nid")
+-        .ok_or_else(|| deno_error::JsErrorBox::generic("Could not create select node key"))?;
+-    let data = v8::Array::new_with_elements(scope, &[refresh.into(), setter.into()]);
+-    let constructor = v8::FunctionTemplate::builder(select_allocator).build(scope);
+-    let template = constructor.instance_template(scope);
+-    let empty_nid = v8::Integer::new(scope, 0);
+-    template.set(key.into(), empty_nid.into());
+-    template.set_indexed_property_handler(v8::IndexedPropertyHandlerConfiguration::new().data(data.into())
+-        .getter(|scope: &mut v8::PinScope, index: u32,
+-            args: v8::PropertyCallbackArguments, mut rv: v8::ReturnValue<v8::Value>| {
+-            let Some(values) = select_index_values(scope, args.holder(), args.data()) else { return v8::Intercepted::kYes };
+-            if index >= values.length() { return v8::Intercepted::kNo; }
+-            if let Some(value) = values.get_index(scope, index) { rv.set(value); }
+-            v8::Intercepted::kYes
+-        })
+-        .setter(|scope: &mut v8::PinScope, index: u32, value: v8::Local<v8::Value>,
+-            args: v8::PropertyCallbackArguments, mut rv: v8::ReturnValue<()>| {
+-            let value = v8::Local::new(scope, value);
+-            let index = v8::Integer::new_from_unsigned(scope, index);
+-            if select_index_callback(scope, args.holder(), args.data(), 1, &[index.into(), value]).is_some() {
+-                rv.set_bool(true);
+-            }
+-            v8::Intercepted::kYes
+-        })
+-        .query(|scope: &mut v8::PinScope, index: u32,
+-            args: v8::PropertyCallbackArguments, mut rv: v8::ReturnValue<v8::Integer>| {
+-            let Some(values) = select_index_values(scope, args.holder(), args.data()) else { return v8::Intercepted::kYes };
+-            if index >= values.length() { return v8::Intercepted::kNo; }
+-            rv.set_int32(0);
+-            v8::Intercepted::kYes
+-        })
+-        .definer(|scope: &mut v8::PinScope, index: u32, descriptor: &v8::PropertyDescriptor,
+-            args: v8::PropertyCallbackArguments, mut rv: v8::ReturnValue<()>| {
+-            if descriptor.has_get() || descriptor.has_set() {
+-                rv.set_bool(true);
+-                return v8::Intercepted::kYes;
+-            }
+-            let value = if descriptor.has_value() { descriptor.value() } else { v8::undefined(scope).into() };
+-            let value = v8::Local::new(scope, value);
+-            let index = v8::Integer::new_from_unsigned(scope, index);
+-            if select_index_callback(scope, args.holder(), args.data(), 1, &[index.into(), value]).is_some() {
+-                rv.set_bool(true);
+-            }
+-            v8::Intercepted::kYes
+-        })
+-        .deleter(|scope: &mut v8::PinScope, index: u32,
+-            args: v8::PropertyCallbackArguments, mut rv: v8::ReturnValue<v8::Boolean>| {
+-            let Some(values) = select_index_values(scope, args.holder(), args.data()) else { return v8::Intercepted::kYes };
+-            let allowed = index >= values.length();
+-            if !allowed && args.should_throw_on_error() {
+-                if let Some(message) = v8::String::new(scope, "Cannot delete a supported select index") {
+-                    let error = v8::Exception::type_error(scope, message);
+-                    scope.throw_exception(error);
+-                }
+-            }
+-            rv.set_bool(allowed);
+-            v8::Intercepted::kYes
+-        })
+-        .enumerator(|scope: &mut v8::PinScope,
+-            args: v8::PropertyCallbackArguments, mut rv: v8::ReturnValue<v8::Array>| {
+-            if let Some(values) = select_index_values(scope, args.holder(), args.data()) {
+-                let keys: Vec<v8::Local<v8::Value>> = (0..values.length())
+-                    .map(|index| v8::Integer::new_from_unsigned(scope, index).into()).collect();
+-                rv.set(v8::Array::new_with_elements(scope, &keys));
+-            }
+-        }));
+-    let constructor = constructor.get_function(scope)
+-        .ok_or_else(|| deno_error::JsErrorBox::generic("Could not create native select constructor"))?;
++    let source = v8::String::new(scope, SELECT_ALLOCATOR).ok_or_else(failed)?;
++    let factory = v8::Script::compile(scope, source, None)
++        .and_then(|script| script.run(scope))
++        .and_then(|value| v8::Local::<v8::Function>::try_from(value).ok())
++        .ok_or_else(failed)?;
++    let receiver = v8::undefined(scope).into();
++    let constructor = factory.call(scope, receiver, &[refresh.into(), setter.into()])
++        .and_then(|value| v8::Local::<v8::Function>::try_from(value).ok())
++        .ok_or_else(failed)?;
+     let key = v8::String::new(scope, "prototype")
+         .ok_or_else(|| deno_error::JsErrorBox::generic("Could not create select prototype key"))?;
+     if constructor.set(scope, key.into(), prototype.into()) != Some(true) {
+@@ -8455,6 +8412,13 @@ async fn op_subtle_pbkdf2(
+         .map_err(|error| crypto_err(format!("PBKDF2 unavailable: {error}")))?;
+     let cancelled = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+     let _cancel_on_drop = CancelPbkdf2OnDrop(cancelled.clone());
++    // WASI has no threads to move the derivation to, so it runs here.
++    #[cfg(target_os = "wasi")]
++    {
++        let _slot = slot;
++        pbkdf2_derive_with(&hash, &password, &salt, iterations, length, &cancelled)
++    }
++    #[cfg(not(target_os = "wasi"))]
+     tokio::task::spawn_blocking(move || {
+         let _slot = slot;
+         pbkdf2_derive_with(&hash, &password, &salt, iterations, length, &cancelled)
+diff --git a/crates/obscura-js/src/runtime.rs b/crates/obscura-js/src/runtime.rs
+index 64b5608..a4f2dc4 100644
+--- a/crates/obscura-js/src/runtime.rs
++++ b/crates/obscura-js/src/runtime.rs
+@@ -787,7 +787,7 @@ impl ObscuraJsRuntime {
+             state,
+             object_store: HashMap::new(),
+             evaluation_recipes: HashMap::new(),
+-            object_namespace: (u128::from(std::process::id()) << 64)
++            object_namespace: (u128::from(if cfg!(target_os = "wasi") { 1 } else { std::process::id() }) << 64)
+                 | u128::from(NEXT_CDP_OBJECT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed)),
+             cdp_context_id: 1,
+             import_map,
+diff --git a/crates/obscura-net/Cargo.toml b/crates/obscura-net/Cargo.toml
+index 28f7b63..28359cf 100644
+--- a/crates/obscura-net/Cargo.toml
++++ b/crates/obscura-net/Cargo.toml
+@@ -12,6 +12,8 @@ stealth = ["wreq", "wreq-util", "futures-util"]
+ [dependencies]
+ obscura-ssrf = { workspace = true }
+ reqwest = { workspace = true }
++# The TLS provider reqwest uses: see `install_tls_provider`.
++rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+ # Keep embedded consumers above the vulnerable transitive zstd requirements.
+ compression-codecs = { version = "0.4.46", default-features = false }
+ tokio = { workspace = true }
+@@ -32,6 +34,10 @@ futures-util = { version = "0.3", optional = true }
+ # Pin exact versions so the build always resolves to the API wreq_client.rs targets.
+ wreq-util = { path = "../../vendor/wreq-util", version = "=3.0.0-rc.12", optional = true, features = ["emulation-compression"] }
+ 
++# The built-in roots, to add SSL_CERT_FILE's to: see `get_client`.
++[target.'cfg(target_os = "wasi")'.dependencies]
++webpki-root-certs = "1"
++
+ [dev-dependencies]
+ socket2 = "0.6"
+ # TLS fixtures for the configured-roots tests: rcgen mints a throwaway CA + leaf,
+diff --git a/crates/obscura-net/src/client.rs b/crates/obscura-net/src/client.rs
+index b1a9c22..2ba5f17 100644
+--- a/crates/obscura-net/src/client.rs
++++ b/crates/obscura-net/src/client.rs
+@@ -625,6 +625,30 @@ pub struct SsrfGuardResolver {
+     pub(crate) allow_private: bool,
+ }
+ 
++// tokio runs file operations on its blocking thread pool, and WASI has no
++// threads, so they run in place there.
++#[cfg(not(target_os = "wasi"))]
++use tokio::fs as async_fs;
++#[cfg(target_os = "wasi")]
++mod async_fs {
++    use std::path::Path;
++    pub async fn metadata(path: impl AsRef<Path>) -> std::io::Result<std::fs::Metadata> {
++        std::fs::metadata(path)
++    }
++    pub async fn read(path: impl AsRef<Path>) -> std::io::Result<Vec<u8>> {
++        std::fs::read(path)
++    }
++}
++
++/// Selects ring as rustls's cryptography provider, before a client is built.
++///
++/// reqwest is built without a provider of its own: its default, aws-lc-rs,
++/// traps in WebAssembly.
++pub fn install_tls_provider() {
++    // An error means a provider is already installed.
++    let _ = rustls::crypto::ring::default_provider().install_default();
++}
++
+ impl SsrfGuardResolver {
+     pub fn new(allow_private: bool) -> Self {
+         Self { allow_private }
+@@ -636,8 +660,13 @@ impl Resolve for SsrfGuardResolver {
+         let allow = self.allow_private || env_allows_private_network();
+         let host = name.as_str().to_string();
+         Box::pin(async move {
+-            let addrs: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+-                .await
++            // tokio resolves names on its blocking thread pool, and WASI has
++            // no threads, so resolve in place there.
++            #[cfg(target_os = "wasi")]
++            let resolved = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), 0));
++            #[cfg(not(target_os = "wasi"))]
++            let resolved = tokio::net::lookup_host((host.as_str(), 0)).await;
++            let addrs: Vec<SocketAddr> = resolved
+                 .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> { Box::new(e) })?
+                 .collect();
+             if !allow {
+@@ -726,12 +755,12 @@ pub(crate) async fn fetch_file_url(
+     let path = url
+         .to_file_path()
+         .map_err(|_| ObscuraNetError::Network("Invalid file URL".to_string()))?;
+-    if let Ok(metadata) = tokio::fs::metadata(&path).await {
++    if let Ok(metadata) = async_fs::metadata(&path).await {
+         if metadata.len() > max_response_bytes as u64 {
+             return Err(response_too_large(url, max_response_bytes));
+         }
+     }
+-    let body = tokio::fs::read(&path)
++    let body = async_fs::read(&path)
+         .await
+         .map_err(|e| ObscuraNetError::Network(format!("Failed to read file: {}", e)))?;
+     if body.len() > max_response_bytes {
+@@ -1190,6 +1219,7 @@ impl ObscuraHttpClient {
+ 
+     async fn get_client(&self) -> &Client {
+         self.client.get_or_init(|| async {
++            install_tls_provider();
+             let mut builder = Client::builder()
+                 .redirect(Policy::none())
+                 .timeout(self.timeout)
+@@ -1204,9 +1234,21 @@ impl ObscuraHttpClient {
+             if std::env::var_os("SSL_CERT_FILE").is_some()
+                 || std::env::var_os("SSL_CERT_DIR").is_some()
+             {
+-                for certificate in configured_root_certificates() {
++                let configured = configured_root_certificates();
++                #[cfg(not(target_os = "wasi"))]
++                for certificate in configured {
+                     builder = builder.add_root_certificate(certificate.clone());
+                 }
++                // reqwest adds roots to the platform's own only on Unix and
++                // Windows, and fails the build elsewhere. On WASI the
++                // platform's roots are webpki's, so name them and add to them.
++                #[cfg(target_os = "wasi")]
++                if !configured.is_empty() {
++                    let built_in = webpki_root_certs::TLS_SERVER_ROOT_CERTS
++                        .iter()
++                        .filter_map(|certificate| reqwest::Certificate::from_der(certificate).ok());
++                    builder = builder.tls_certs_only(built_in.chain(configured.iter().cloned()));
++                }
+             }
+ 
+             if let Some(ref proxy) = self.proxy_url {
+diff --git a/crates/obscura-net/src/lib.rs b/crates/obscura-net/src/lib.rs
+index b280615..bf0292d 100644
+--- a/crates/obscura-net/src/lib.rs
++++ b/crates/obscura-net/src/lib.rs
+@@ -12,7 +12,7 @@ pub mod wreq_client;
+ pub use client::{
+     env_allows_private_network, is_forbidden_ip, CallbackRegistry, ObscuraHttpClient,
+     ObscuraNetError, RequestCallback, RequestCredentials, RequestInfo, RequestMode,
+-    ResourceRequest, ResourceType, Response, ResponseCallback, SsrfGuardResolver,
++    ResourceRequest, ResourceType, Response, ResponseCallback, SsrfGuardResolver, install_tls_provider,
+ };
+ pub use cookies::{
+     canonical_domain, default_cookie_path, same_site, CookieInfo, CookieJar, SameSiteContext,

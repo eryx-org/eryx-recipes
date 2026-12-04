@@ -1,0 +1,82 @@
+diff --git a/crates/obscura-js/src/ops.rs b/crates/obscura-js/src/ops.rs
+index d7161ff..384939b 100644
+--- a/crates/obscura-js/src/ops.rs
++++ b/crates/obscura-js/src/ops.rs
+@@ -5078,6 +5078,7 @@ async fn fetch_url_inner(
+                 unsafe_header_names.join(","),
+             );
+         }
++        let _preflight_turn = obscura_net::client::host_request_permit(&url).await;
+         let preflight = preflight_request.send().await.map_err(|e| {
+                 deno_error::JsErrorBox::generic(format!("CORS preflight failed: {}", e))
+             })?;
+@@ -5189,6 +5190,8 @@ async fn fetch_url_inner(
+     let mut redirected_from = Vec::new();
+     let mut crossed_origin = is_cross_origin;
+     let cookie_initiator = url::Url::parse(&page_origin).ok();
++    // Held until the function returns, so through reading the body.
++    let mut _host_turn = None;
+     let response = loop {
+         let mut req = client
+             .request(current_method.clone(), &current_url)
+@@ -5238,6 +5241,8 @@ async fn fetch_url_inner(
+             req = req.body(current_body.clone());
+         }
+ 
++        _host_turn = None;
++        _host_turn = obscura_net::client::host_request_permit(&current_url).await;
+         let resp = {
+             let _in_flight = in_flight.as_ref().map(|counter| {
+                 counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+diff --git a/crates/obscura-net/src/client.rs b/crates/obscura-net/src/client.rs
+index 2ba5f17..9cd6cad 100644
+--- a/crates/obscura-net/src/client.rs
++++ b/crates/obscura-net/src/client.rs
+@@ -863,6 +863,29 @@ fn reject_oversized_content_length(
+     Ok(())
+ }
+ 
++/// Requests in flight to one host at once, as browsers keep to over HTTP/1.1.
++/// Past that a page's requests wait their turn, where they used to start all
++/// together: a fetch proxy (eryx's) refuses connections past its own limit,
++/// and a page that starts dozens of chunk loads at once then failed them all.
++pub const MAX_REQUESTS_PER_HOST: usize = 6;
++
++/// A turn to send a request to `url`'s host, held until its response has
++/// been read. None for a URL with no host, which isn't limited.
++pub async fn host_request_permit(url: &str) -> Option<tokio::sync::OwnedSemaphorePermit> {
++    use std::sync::{Mutex, OnceLock};
++    static HOSTS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Semaphore>>>> = OnceLock::new();
++    let url = Url::parse(url).ok()?;
++    let key = format!("{}:{}", url.host_str()?, url.port_or_known_default().unwrap_or(0));
++    let semaphore = HOSTS
++        .get_or_init(Default::default)
++        .lock()
++        .ok()?
++        .entry(key)
++        .or_insert_with(|| Arc::new(tokio::sync::Semaphore::new(MAX_REQUESTS_PER_HOST)))
++        .clone();
++    semaphore.acquire_owned().await.ok()
++}
++
+ /// Read a response with a cap on both advertised and decoded body bytes.
+ pub async fn read_reqwest_body_limited(
+     response: reqwest::Response,
+@@ -1621,6 +1644,8 @@ impl ObscuraHttpClient {
+         let mut redirect_tainted = false;
+         let mut referrer = request.referrer.clone().or_else(|| request.initiator.clone());
+         let mut request_callback_fired = false;
++        // Held until the function returns, so through reading the body.
++        let mut _host_turn = None;
+ 
+         for _redirect_count in 0..=max_redirects {
+             validate_request_mode(&request, &current_url)?;
+@@ -1787,6 +1812,8 @@ impl ObscuraHttpClient {
+                 req_builder = req_builder.body(b.clone());
+             }
+ 
++            _host_turn = None;
++            _host_turn = host_request_permit(current_url.as_str()).await;
+             let in_flight = InFlightGuard::new(&self.in_flight);
+             let resp = req_builder.send().await.map_err(|e| {
+                 request_error(&current_url, &e)

@@ -1,0 +1,175 @@
+diff --git a/crates/obscura-render/src/dom.rs b/crates/obscura-render/src/dom.rs
+index 8cb5416..7508946 100644
+--- a/crates/obscura-render/src/dom.rs
++++ b/crates/obscura-render/src/dom.rs
+@@ -152,6 +152,18 @@ fn native_button_intrinsic_content(
+             return;
+         }
+ 
++        // A box around the label takes room of its own: its padding, border
++        // and margins. Left out, the label's box is that much too narrow, so
++        // the label wraps or is clipped inside it.
++        if let Some(style) = style {
++            content.atomic_width += style.padding.left
++                + style.padding.right
++                + style.border.left
++                + style.border.right
++                + style.margin.left.max(0.0)
++                + style.margin.right.max(0.0);
++        }
++
+         for child in rendered_children(tree, id) {
+             walk(tree, child, styles, font_size, content);
+         }
+@@ -6643,14 +6655,29 @@ fn layout_dom_once(
+                     .split_whitespace()
+                     .collect::<Vec<_>>()
+                     .join(" ");
+-                let mut content_width = text_width(
+-                    &label,
+-                    font_size,
+-                    bold,
+-                    style.font_family.as_deref(),
+-                    style.letter_spacing.unwrap_or(0.0),
+-                    style.word_spacing.unwrap_or(0.0),
+-                );
++                // Measured in the font the label is painted in, the page's
++                // web fonts included. The bundled fonts' advances differ from
++                // a web font's, and a label wider than its button is clipped
++                // by any `overflow: hidden` inside it.
++                let bundled_width = || {
++                    text_width(
++                        &label,
++                        font_size,
++                        bold,
++                        style.font_family.as_deref(),
++                        style.letter_spacing.unwrap_or(0.0),
++                        style.word_spacing.unwrap_or(0.0),
++                    )
++                };
++                // Rounded up: a box a fraction of a pixel narrower than its
++                // text wraps the last word.
++                #[cfg(feature = "paint")]
++                let mut content_width = engine
++                    .text_max_content_width(&label, style)
++                    .map(f32::ceil)
++                    .unwrap_or_else(bundled_width);
++                #[cfg(not(feature = "paint"))]
++                let mut content_width = bundled_width();
+                 content_width += intrinsic_content
+                     .map(|content| content.atomic_width)
+                     .unwrap_or(0.0);
+diff --git a/crates/obscura-render/src/inline.rs b/crates/obscura-render/src/inline.rs
+index 45aa677..b159069 100644
+--- a/crates/obscura-render/src/inline.rs
++++ b/crates/obscura-render/src/inline.rs
+@@ -1094,20 +1094,24 @@ impl VariableSwashCache {
+                 .hint(true)
+                 .variations(settings)
+                 .build();
+-            let offset = Vector::new(cache_key.x_bin.as_float(), cache_key.y_bin.as_float());
++            // The horizontal sub-pixel position is a transform, not swash's
++            // `offset`: swash 0.2 sizes a glyph's image before it applies the
++            // offset, so a glyph shifted right loses its last column, and a
++            // glyph that is one thin stem (l, 1, i) all but disappears.
++            let shift = Transform::translation(cache_key.x_bin.as_float(), 0.0);
++            let transform = if cache_key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
++                Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0)).then(&shift)
++            } else {
++                shift
++            };
+             Render::new(&[
+                 Source::ColorOutline(0),
+                 Source::ColorBitmap(StrikeWith::BestFit),
+                 Source::Outline,
+             ])
+             .format(Format::Alpha)
+-            .offset(offset)
+-            .transform(
+-                cache_key
+-                    .flags
+-                    .contains(CacheKeyFlags::FAKE_ITALIC)
+-                    .then(|| Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0))),
+-            )
++            .offset(Vector::new(0.0, cache_key.y_bin.as_float()))
++            .transform(Some(transform))
+             .render(&mut scaler, cache_key.glyph_id)
+         });
+         let Some(image) = image else { return };
+@@ -2125,6 +2129,16 @@ impl TextEngine {
+         (width, height.max(item.forced_min_height))
+     }
+ 
++    /// The max-content inline size of `text` set in `style`'s font, the page's
++    /// web fonts included. Nothing is kept for it.
++    pub(crate) fn text_max_content_width(&mut self, text: &str, style: &LayoutStyle) -> Option<f32> {
++        let before = self.items.len();
++        let idx = self.push_generated_text(text, style)?;
++        let (width, _) = self.measure_word(idx);
++        self.items.truncate(before);
++        Some(width)
++    }
++
+     /// Register a replaced element's intrinsic size as a taffy measure
+     /// context. Percentage-sized image leaves still need their intrinsic
+     /// max-content contribution while an auto-sized ancestor is measured.
+diff --git a/crates/obscura-render/src/paint.rs b/crates/obscura-render/src/paint.rs
+index 5069b07..bdb49a3 100644
+--- a/crates/obscura-render/src/paint.rs
++++ b/crates/obscura-render/src/paint.rs
+@@ -8048,7 +8048,12 @@ fn collect_web_fonts(
+         }).unwrap_or(false) {
+             continue;
+         }
+-        let css = tree.text_content(nid);
++        // Rules a script inserted (CSSStyleSheet.insertRule, as CSS-in-JS
++        // libraries do) stand for the element's text, as they do for layout.
++        let css = match tree.external_stylesheet(nid).and_then(|sheet| sheet.cssom_rules) {
++            Some(rules) => rules.iter().map(AsRef::as_ref).collect::<Vec<&str>>().join("\n"),
++            None => tree.text_content(nid),
++        };
+         for face in font_face_blocks(&css) {
+             if !font_face_covers_ascii(face) {
+                 continue;
+diff --git a/vendor/cosmic-text/src/swash.rs b/vendor/cosmic-text/src/swash.rs
+index 5f98819..fbefefc 100644
+--- a/vendor/cosmic-text/src/swash.rs
++++ b/vendor/cosmic-text/src/swash.rs
+@@ -32,9 +32,12 @@ fn swash_image(
+         .hint(true)
+         .build();
+ 
+-    // Compute the fractional offset-- you'll likely want to quantize this
+-    // in a real renderer
+-    let offset = Vector::new(cache_key.x_bin.as_float(), cache_key.y_bin.as_float());
++    // The horizontal sub-pixel position is a transform, not swash's `offset`:
++    // swash 0.2 sizes a glyph's image before it applies the offset, so a
++    // glyph shifted right loses its last column, and a glyph that is one thin
++    // stem (l, 1, i) all but disappears.
++    let offset = Vector::new(0.0, cache_key.y_bin.as_float());
++    let shift = Transform::translation(cache_key.x_bin.as_float(), 0.0);
+ 
+     // Select our source order
+     Render::new(&[
+@@ -49,14 +52,13 @@ fn swash_image(
+     .format(Format::Alpha)
+     // Apply the fractional offset
+     .offset(offset)
+-    .transform(if cache_key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
+-        Some(Transform::skew(
+-            Angle::from_degrees(14.0),
+-            Angle::from_degrees(0.0),
+-        ))
+-    } else {
+-        None
+-    })
++    .transform(Some(
++        if cache_key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
++            Transform::skew(Angle::from_degrees(14.0), Angle::from_degrees(0.0)).then(&shift)
++        } else {
++            shift
++        },
++    ))
+     // Render the image
+     .render(&mut scaler, cache_key.glyph_id)
+ }

@@ -36,3 +36,10 @@ accepted = [
 # Only what ends up in a shipped artifact.
 ignore-build-dependencies = true
 ignore-dev-dependencies = true
+
+# jpeg-encoder (obscura's screenshots) is "(MIT OR Apache-2.0) AND IJG": part
+# of it is derived from the Independent JPEG Group's library. IJG is
+# permissive (it asks for the group's acknowledgement in the documentation,
+# which the notices carry), and is accepted for this crate only.
+[jpeg-encoder]
+accepted = ["IJG"]
