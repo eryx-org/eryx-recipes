@@ -510,9 +510,12 @@ void smc_throw(H h) {
 // kind: 0 Error, 1 TypeError, 2 RangeError
 H smc_new_error(uint32_t kind, H message) {
   JS::RootedString msg(CX, val(message).toString());
+  // The file name must be a string: the engine stores it as one, unchecked,
+  // and a null one is a garbage string the collector later faults marking.
+  JS::RootedString file(CX, JS_GetEmptyString(CX));
   JS::RootedValue out(CX);
   JSExnType type = kind == 1 ? JSEXN_TYPEERR : kind == 2 ? JSEXN_RANGEERR : JSEXN_ERR;
-  if (!JS::CreateError(CX, type, nullptr, nullptr, 0, JS::ColumnNumberOneOrigin(1), nullptr, msg,
+  if (!JS::CreateError(CX, type, nullptr, file, 0, JS::ColumnNumberOneOrigin(1), nullptr, msg,
                        JS::NothingHandleValue, &out))
     return 0;
   return push(out);
