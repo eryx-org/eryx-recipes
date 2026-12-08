@@ -73,7 +73,7 @@ wheels_eryx_rev = "e6a020b7d611bb714a648a5f8d6dc4892fd8dffd"
 # The eryx commit coreutils' recipe (clis/coreutils.toml and its uucore patch)
 # is fetched from: eryx keeps building it for its embedded coreutils, and we
 # publish the same build. `mise run bump-coreutils` moves it.
-coreutils_rev = "b65e7e53ae02029a878f58a312634721a2d6eaa9"
+coreutils_rev = "448625126ff5efcaa4c4c49d74e55e135750aac7"
 # google/licenseclassifier's identify_license, which classifies a Go
 # command's module licence files for its notices. Installed with the host
 # Go into scratch/tools, like eryx-build.
