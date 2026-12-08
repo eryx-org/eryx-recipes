@@ -35,6 +35,11 @@ requirement = "=2.56.1-r.8"
 version = "2.56.1-r.8"
 digest = "sha256:02ac32713f4da51e4f2be54cd38cdbb4555b8a7ac64b9f49f5d4cfb1fe730dc3"
 
+[[packages.versions]]
+requirement = "=2.56.1-r.9"
+version = "2.56.1-r.9"
+digest = "sha256:7b590051580ebd09883e63e31ee9011488cc87a3cf02617be133cbde9f9c7c3f"
+
 [[packages]]
 name = "eryx:awk"
 
@@ -89,6 +94,11 @@ digest = "sha256:a15aef6eb5b2f66ee64b646ddda251029a597632f717cdc4f670062b9173506
 [[packages.versions]]
 requirement = "=0.9.0-r.8"
 version = "0.9.0-r.8"
+digest = "sha256:a15aef6eb5b2f66ee64b646ddda251029a597632f717cdc4f670062b91735060"
+
+[[packages.versions]]
+requirement = "=0.9.0-r.9"
+version = "0.9.0-r.9"
 digest = "sha256:a15aef6eb5b2f66ee64b646ddda251029a597632f717cdc4f670062b91735060"
 
 [[packages]]
@@ -455,6 +465,11 @@ requirement = "=3.1.2-r.8"
 version = "3.1.2-r.8"
 digest = "sha256:7f9e10e21ded94bcdd8034920138b949548daa248e9f8cebe02b4ea3d0cbb0fe"
 
+[[packages.versions]]
+requirement = "=3.1.2-r.9"
+version = "3.1.2-r.9"
+digest = "sha256:7f9e10e21ded94bcdd8034920138b949548daa248e9f8cebe02b4ea3d0cbb0fe"
+
 [[packages]]
 name = "eryx:jq"
 
@@ -568,6 +583,11 @@ digest = "sha256:4a7ab66a4a5018a4a0396d07e07a55b7e08add2094662305c09a989fc49820d
 [[packages.versions]]
 requirement = "=1.1.0-r.8"
 version = "1.1.0-r.8"
+digest = "sha256:4a7ab66a4a5018a4a0396d07e07a55b7e08add2094662305c09a989fc49820d5"
+
+[[packages.versions]]
+requirement = "=1.1.0-r.9"
+version = "1.1.0-r.9"
 digest = "sha256:4a7ab66a4a5018a4a0396d07e07a55b7e08add2094662305c09a989fc49820d5"
 
 [[packages]]
