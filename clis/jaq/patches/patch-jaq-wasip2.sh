@@ -5,7 +5,7 @@
 # - jaq's `repl` filter uses rustyline, which has no WASI backend (it needs a
 #   terminal and fd-lock). Leave rustyline out on WASI and drop that one
 #   filter; everything else is plain jq.
-# - tempfile is too old for wasip2, and `jaq -i` fails setting permissions
+# - tempfile is too old for wasip2 (a committed Cargo.lock fixes it), and `jaq -i` fails setting permissions
 #   (below).
 # - `dirs` (for the repl's history) pulls in an MPL-2.0 crate (below).
 set -euo pipefail
@@ -25,8 +25,23 @@ non_wasi_dep() {
 }
 
 # tempfile before 3.27 uses std::os::wasi directly, which is unstable on
-# wasip2; advance the lockfile to a wasip2-clean release (as for sd).
-cargo update -p tempfile --precise 3.27.0
+# wasip2; advance the lockfile to a wasip2-clean release (as for sd). The
+# advanced lock is committed beside this script (Cargo.lock), made with
+# `cargo update -p tempfile --precise 3.27.0`, so a build never resolves
+# anything against crates.io as it is that day. Remake it the same way when
+# the pin moves, and update UPSTREAM_LOCK, the sha256 of upstream's lock it was
+# made from.
+dir=$(cd "$(dirname "$0")" && pwd)
+UPSTREAM_LOCK=971764ef56ae5721a97a546235453d34056b1bdc02a3f29974db0d7ea257fbbe
+have=$(sha256sum Cargo.lock | cut -d' ' -f1)
+if [ "$have" != "$(sha256sum "$dir/Cargo.lock" | cut -d' ' -f1)" ]; then
+    [ "$have" = "$UPSTREAM_LOCK" ] || {
+        echo "patch-jaq-wasip2: ERROR — upstream's Cargo.lock isn't the one $dir/Cargo.lock was made from (sha256 $have); remake it" >&2
+        exit 1
+    }
+    cp "$dir/Cargo.lock" Cargo.lock
+    echo "patch-jaq-wasip2: lockfile advanced (tempfile 3.27.0)"
+fi
 
 # `jaq -i` copies the file's permissions onto the rewritten file, but WASI has
 # no permissions to set (ENOSYS), so the edit lands and jaq still exits 1.
