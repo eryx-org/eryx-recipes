@@ -1,0 +1,39 @@
+SPDX-License-Identifier: GPL-2.0-only
+
+Modifications to git v2.56.1 for the wasip2 build, on top of git-wasi.patch
+and git-https.patch (see ../NOTICE.md): on EPIPE, exit 141 without raising
+SIGPIPE, as wasi-libc's emulated raise() aborts (a trap) for a signal whose
+default action terminates. So `git log | head -1` exits 141, as it does
+natively, instead of trapping.
+
+--- a/builtin/submodule--helper.c
++++ b/builtin/submodule--helper.c
+@@ -836,7 +836,11 @@
+ 
+ 		res = run_command(&cpr);
+ 		if (res == SIGPIPE + 128)
++#ifdef __wasi__
++			exit(res); /* raise() would abort: see check_pipe() */
++#else
+ 			raise(SIGPIPE);
++#endif
+ 		else if (res)
+ 			die(_("failed to recurse into submodule '%s'"), path);
+ 	}
+--- a/run-command.c
++++ b/run-command.c
+@@ -1488,8 +1488,14 @@
+ 		if (in_async())
+ 			async_exit(141);
+ 
++#ifndef __wasi__
++		/*
++		 * wasi-libc's emulated raise() turns SIGPIPE's default action
++		 * into abort(), a trap: exit with the status it would give.
++		 */
+ 		signal(SIGPIPE, SIG_DFL);
+ 		raise(SIGPIPE);
++#endif
+ 		/* Should never happen, but just in case... */
+ 		exit(141);
+ 	}
