@@ -4,8 +4,9 @@ git is licensed under the GNU General Public License, version 2 only
 (GPL-2.0-only); see `COPYING` in its source, which `git.toml` pins.
 
 Everything in this directory is distributed under the same licence,
-GPL-2.0-only: `git.toml`, `patches/` (including `git-wasi.patch` and
-`git-https.patch`, our modifications to git) and `shims/`. It is not
+GPL-2.0-only: `git.toml`, `patches/` (including `git-wasi.patch`,
+`git-https.patch` and `git-sigpipe.patch`, our modifications to git) and
+`shims/`. It is not
 covered by eryx's MIT/Apache-2.0 licence.
 
 - **Source:** the git release `git.toml` pins (repository, tag and commit),
