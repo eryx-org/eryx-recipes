@@ -101,6 +101,11 @@ requirement = "=0.9.0-r.9"
 version = "0.9.0-r.9"
 digest = "sha256:a15aef6eb5b2f66ee64b646ddda251029a597632f717cdc4f670062b91735060"
 
+[[packages.versions]]
+requirement = "=0.13.0-r.1"
+version = "0.13.0-r.1"
+digest = "sha256:717608e7d00039052b70513bf7c0f01bcf22f80ef9ece5aa180d159ac97fd80a"
+
 [[packages]]
 name = "eryx:curl"
 
