@@ -1,6 +1,6 @@
 # Go's own commands, from the wasip3 Go fork (clis/go/go.toml): go runs the
 # other three through eryx:process/run.
-version = "1.27.4-r.7"
-upstream = "1.27.4"
+version = "1.27.5-r.1"
+upstream = "1.27.5"
 # It writes the GOROOT go runs with, goroot.tar.gz, beside the component.
 files = ["scripts/go-root.sh"]

@@ -1,11 +1,11 @@
 [[component]]
 name = "Go's compile tool (wasip3 fork)"
-version = "1.27.4 (a46055db)"
+version = "1.27.5 (a78a4ee7)"
 license = "BSD-3-Clause"
-url = "https://github.com/sd2k/go/tree/a46055dbd0b6cf5d562a9908efd6bac703d7a075"
+url = "https://github.com/sd2k/go/tree/a78a4ee75d9780f3bfafd718785569f1ed94bcd8"
 # Built from the fork's own tree (eryx-build's std_tool), with
 # clis/go/patches/go-wasip3.patch. Its vendored modules are listed from the
 # fork's src/vendor and src/cmd/vendor (scripts/notices.py, std_tool_modules).
 files = ["third_party/licenses/go-LICENSE", "third_party/licenses/go-PATENTS"]
 cli = "clis/go-compile/go-compile.toml"
-cli_commit = "a46055dbd0b6cf5d562a9908efd6bac703d7a075"
+cli_commit = "a78a4ee75d9780f3bfafd718785569f1ed94bcd8"

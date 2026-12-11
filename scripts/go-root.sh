@@ -12,7 +12,7 @@
 # The cache is built natively, with the fork's toolchain cross-compiling to
 # wasip3/wasm32 with -trimpath. go accepts it as its own: for a release, a
 # tool's identity in the cache key is its version line ("compile version
-# go1.27.4"), which the wasm tools print too, and -trimpath (in go.env's
+# go1.27.5"), which the wasm tools print too, and -trimpath (in go.env's
 # GOFLAGS) keeps the GOROOT's path out of the keys. Mount go/ anywhere and
 # point GOROOT and GOCACHE at the two.
 #

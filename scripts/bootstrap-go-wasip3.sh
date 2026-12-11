@@ -7,7 +7,7 @@
 # Building from source takes a few minutes; CI caches the output keyed on this
 # script's hash, which covers GO_WASIP3_COMMIT and GO_WASIP3_GOWASM.
 #
-# The fork's VERSION is a release string (go1.27.4), so Go's build cache
+# The fork's VERSION is a release string (go1.27.5), so Go's build cache
 # doesn't notice when the commit changes: after a bump, build with a fresh
 # GOCACHE (or `go clean -cache`) to be sure the new compiler is used.
 #
@@ -20,8 +20,8 @@ set -euo pipefail
 # differs from eryx-build's default), the std_tool manifests' [source] ref and
 # commit, and the Go entries in third_party/manual.toml.
 GO_WASIP3_REPO="https://github.com/sd2k/go.git"
-GO_WASIP3_REF="wasip3-0.3.0-go1.27.4-branches-notetsleepg"
-GO_WASIP3_COMMIT="a46055dbd0b6cf5d562a9908efd6bac703d7a075"
+GO_WASIP3_REF="wasip3-0.3.0-go1.27.5-branches-notetsleepg"
+GO_WASIP3_COMMIT="a78a4ee75d9780f3bfafd718785569f1ed94bcd8"
 # Wasm features the compiler may use, written to the toolchain's go.env so
 # every build with this GOROOT (eryx-build, notices.py) gets them.
 # widearith (wide-arithmetic: 128-bit add/sub, 64x64->128 multiply) speeds up

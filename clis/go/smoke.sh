@@ -9,7 +9,7 @@ gow() {
         --dir "$WORK/go::/go" --dir "$WORK/gocache::/gocache" --dir "$WORK/data::/data" \
         --env GOROOT=/go --env GOCACHE=/gocache --env HOME=/data "$OUT/component.wasm" "$@" 2>&1
 }
-expect "$(gow version)" "go version go1.27.4 wasip3/wasm32"
+expect "$(gow version)" "go version go1.27.5 wasip3/wasm32"
 expect "$(gow env GOOS GOARCH GOFLAGS | tr '\n' ' ')" "wasip3 wasm32 -mod=vendor -trimpath -p=1"
 expect "$(gow list std)" "net/http"
 # No telemetry: it would start an upload process.
