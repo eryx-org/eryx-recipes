@@ -1,0 +1,45 @@
+# Build manifest for du (`du`) as a WASI (wasip2) component, via the Rust
+# lane. Built by `mise run build-cli -- du`.
+#
+# uutils coreutils' du, built on its own (the uu_du crate's `du` binary)
+# rather than in the coreutils multicall, at the same release eryx's
+# coreutils is built from.
+#
+# The patch (patches/du-wasi.patch) makes it build for wasip2:
+# - WASI's stat has no block count, so without --apparent-size a file counts
+#   as its size in 512-byte blocks, rounded up, and a directory's own entry
+#   as nothing. That's an estimate, not what the filesystem allocated.
+# - It has no inode or device numbers either, so hard links count once per
+#   link and -x (--one-file-system) does nothing. eryx's filesystem refuses
+#   links, so only a host directory mounted with links would differ.
+# - wasip2 has no threads, so the results print once they've all been
+#   counted, not as each directory finishes.
+
+name = "du"
+description = "du — uutils coreutils' disk usage estimator (Rust, wasip2)"
+# SPDX expression for the upstream source, recorded in provenance.json.
+license = "MIT"
+lang = "rust"
+
+[source]
+repo = "https://github.com/uutils/coreutils.git"
+ref = "0.13.0"
+commit = "07b76df463390fd56856725201ae52df5df0a063"
+dir = "scratch/uutils-du"
+
+[build]
+bin = "du"
+# Only the uu_du crate, not the workspace's multicall binary.
+package = "uu_du"
+vendor_patch = "clis/du/patches/patch-du.sh"
+# Let the pinned stable toolchain use the unstable wasip2 feature that
+# rustix needs, as for coreutils.
+[build.env]
+RUSTC_BOOTSTRAP = "1"
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/du-component"
