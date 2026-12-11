@@ -1,0 +1,42 @@
+# Build manifest for mktemp (`mktemp`) as a WASI (wasip2) component, via the
+# Rust lane. Built by `mise run build-cli -- mktemp`.
+#
+# uutils coreutils' mktemp, built on its own from the uu_mktemp crate (its
+# `mktemp` binary), at the same release as clis/coreutils. Upstream already
+# handles WASI: with no TMPDIR it falls back to /tmp rather than
+# std::env::temp_dir(), which panics there. It builds for wasip2 as it is;
+# the patch only makes the build reproducible.
+# WASI has no file modes, so the 0700 a directory gets on unix (and the 0600
+# tempfile gives a file) isn't applied: who can read it is down to the mount.
+
+name = "mktemp"
+description = "mktemp — uutils coreutils' mktemp (Rust, wasip2)"
+# SPDX expression for the upstream source, recorded in provenance.json.
+license = "MIT"
+lang = "rust"
+
+[source]
+repo = "https://github.com/uutils/coreutils.git"
+ref = "0.13.0"
+commit = "07b76df463390fd56856725201ae52df5df0a063"
+# Local working copy the driver builds from; fetched on first build.
+dir = "scratch/uutils-mktemp"
+
+[build]
+# The uu_mktemp workspace member's binary (eryx-build finds its package)
+# → artifact is mktemp.wasm.
+bin = "mktemp"
+# Embed uucore's locale files in name order, so rebuilds reproduce; see the
+# script.
+vendor_patch = "clis/mktemp/patches/patch-mktemp.sh"
+# Let the pinned stable toolchain use the unstable wasip2 feature (rustix,
+# under tempfile, needs it), as for coreutils.
+[build.env]
+RUSTC_BOOTSTRAP = "1"
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/mktemp-component"
