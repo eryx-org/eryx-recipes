@@ -1,0 +1,39 @@
+# Build manifest for nl (`nl`) as a WASI (wasip2) component, via the Rust
+# lane. Built by `mise run build-cli -- nl`.
+#
+# uutils coreutils' `nl`, built on its own from the uu_nl crate rather than
+# into the coreutils multicall build: that recipe is shared with eryx's
+# embedded coreutils, and nl's regex dependency (for `-b p`) would add about
+# 2.8 MB to every shell's cwasm. As its own command, only sandboxes that
+# register it pay for it. It reads files or stdin and writes stdout, so it
+# needs nothing WASI lacks.
+
+name = "nl"
+description = "nl — uutils coreutils' nl, numbers lines (Rust, wasip2)"
+# SPDX expression for the upstream source, recorded in provenance.json.
+license = "MIT"
+lang = "rust"
+
+[source]
+repo = "https://github.com/uutils/coreutils.git"
+ref = "0.13.0"
+commit = "07b76df463390fd56856725201ae52df5df0a063"
+# Local working copy the driver builds from; fetched on first build.
+dir = "scratch/uutils-nl"
+
+[build]
+# cargo binary to build → artifact is nl.wasm.
+bin = "nl"
+# Embed uucore's locale files in a fixed order, so rebuilds reproduce.
+vendor_patch = "clis/nl/patches/patch-nl-wasip2.sh"
+# Let the pinned stable toolchain use the unstable wasip2 features uucore's
+# dependencies may need, as coreutils' manifest does.
+[build.env]
+RUSTC_BOOTSTRAP = "1"
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/nl-component"
