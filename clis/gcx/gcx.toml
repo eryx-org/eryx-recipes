@@ -39,8 +39,8 @@ ldflags = "-s -X main.version={version} -X main.commit=9e71d793a8e9b53b7d0ec605a
 # match scripts/bootstrap-go-wasip3.sh, which CI builds the toolchain with.
 # gcx needs its notetsleepg fix: it calls signal.NotifyContext at startup.
 repo = "https://github.com/sd2k/go.git"
-ref = "wasip3-0.3.0-go1.27.4-branches-notetsleepg"
-commit = "a46055dbd0b6cf5d562a9908efd6bac703d7a075"
+ref = "wasip3-0.3.0-go1.27.5-branches-notetsleepg"
+commit = "a78a4ee75d9780f3bfafd718785569f1ed94bcd8"
 
 [component]
 world = "command"

@@ -134,12 +134,12 @@ lanes = ["rust", "rust-threads"]
 
 [[component]]
 name = "The Go standard library (wasip3 fork)"
-version = "wasip3-0.3.0-go1.27.4-branches-notetsleepg (a46055db)"
+version = "wasip3-0.3.0-go1.27.5-branches-notetsleepg (a78a4ee7)"
 license = "BSD-3-Clause"
-url = "https://github.com/sd2k/go/tree/a46055dbd0b6cf5d562a9908efd6bac703d7a075"
-# The Go lane's standard library and runtime: Go 1.27.4 ported to WASI 0.3
+url = "https://github.com/sd2k/go/tree/a78a4ee75d9780f3bfafd718785569f1ed94bcd8"
+# The Go lane's standard library and runtime: Go 1.27.5 ported to WASI 0.3
 # (scripts/bootstrap-go-wasip3.sh). Go's LICENSE and its patent grant, which
 # also cover go and its tools, built from the same fork.
 files = ["third_party/licenses/go-LICENSE", "third_party/licenses/go-PATENTS"]
-go_fork_commit = "a46055dbd0b6cf5d562a9908efd6bac703d7a075"
+go_fork_commit = "a78a4ee75d9780f3bfafd718785569f1ed94bcd8"
 lanes = ["go"]
