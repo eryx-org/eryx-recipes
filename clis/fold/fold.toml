@@ -1,0 +1,32 @@
+# Build manifest for uutils' fold (`fold`) as a WASI (wasip2) component, via
+# the Rust lane. Built by `mise run build-cli -- fold`.
+#
+# Wraps lines to a width (`-w`), at spaces (`-s`), counting bytes (`-b`).
+# It's uutils' own `uu_fold` crate and its standalone `fold` binary, not the
+# coreutils multicall: that recipe is shared with eryx's embedded coreutils,
+# so fold is a registry command of its own. Same uutils release as
+# coreutils. It builds on wasm32-wasip2 with no source patches.
+
+name = "fold"
+description = "uutils fold — wrap lines to a width (Rust, wasip2)"
+# SPDX expression for the upstream source, recorded in provenance.json.
+license = "MIT"
+lang = "rust"
+
+[source]
+repo = "https://github.com/uutils/coreutils.git"
+ref = "0.13.0"
+commit = "07b76df463390fd56856725201ae52df5df0a063"
+# Local working copy the driver builds from; fetched on first build.
+dir = "scratch/uutils-fold"
+
+[build]
+# uu_fold's own binary (eryx-build finds its package) → artifact is fold.wasm.
+bin = "fold"
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/fold-component"
