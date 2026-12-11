@@ -1,0 +1,34 @@
+# Build manifest for uutils' nl as a WASI (wasip2) component, via the Rust
+# lane. Built by `mise run build-cli -- nl`.
+#
+# nl numbers the lines of files or stdin. It's its own command rather than a
+# util in the coreutils multicall: that recipe is shared with eryx's embedded
+# coreutils, and nl's regex dependency would add ~2.8 MB to it. This builds
+# only the uu_nl package (its `nl` binary), from the same uutils release as
+# coreutils.
+
+name = "nl"
+description = "uutils nl — number lines of files (Rust, wasip2)"
+# SPDX expression for the upstream source, recorded in provenance.json.
+license = "MIT"
+lang = "rust"
+
+[source]
+repo = "https://github.com/uutils/coreutils.git"
+ref = "0.13.0"
+commit = "07b76df463390fd56856725201ae52df5df0a063"
+# Local working copy the driver builds from; fetched on first build.
+dir = "scratch/uutils-nl"
+
+[build]
+# uu_nl's binary → artifact is nl.wasm.
+bin = "nl"
+# Unlike coreutils, no patch: nl's uucore features build on stable wasip2,
+# and uucore's bin! macro flushes stdout before exiting.
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/nl-component"
