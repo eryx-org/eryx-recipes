@@ -1,0 +1,8 @@
+[[component]]
+name = "uutils coreutils"
+version = "0.13.0 (07b76df4)"
+license = "MIT"
+url = "https://github.com/uutils/coreutils/tree/07b76df463390fd56856725201ae52df5df0a063"
+files = ["clis/mktemp/licenses/coreutils-LICENSE"]
+cli = "clis/mktemp/mktemp.toml"
+cli_commit = "07b76df463390fd56856725201ae52df5df0a063"
