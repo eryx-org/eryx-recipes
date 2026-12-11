@@ -1,0 +1,40 @@
+# Build manifest for fold (`fold`) as a WASI (wasip2) component, via the Rust
+# lane. Built by `mise run build-cli -- fold`.
+#
+# uutils coreutils' `fold`, which wraps input lines to a width (-w, -s to
+# break at blanks, -b to count bytes). Only the uu_fold crate's own `fold`
+# binary is built, not the coreutils multicall binary, so it's a single tool
+# that doesn't depend on argv[0]. The source is the same uutils release as
+# eryx's embedded coreutils, which doesn't include fold.
+#
+# The patch only embeds uucore's locale files in name order, so rebuilds
+# reproduce (as eryx's coreutils patch does).
+
+name = "fold"
+description = "fold — uutils coreutils' line wrapper (Rust, wasip2)"
+# SPDX expression for the upstream source, recorded in provenance.json.
+license = "MIT"
+lang = "rust"
+
+[source]
+repo = "https://github.com/uutils/coreutils.git"
+ref = "0.13.0"
+commit = "07b76df463390fd56856725201ae52df5df0a063"
+dir = "scratch/uutils"
+
+[build]
+# uu_fold's binary (src/uu/fold) → artifact is fold.wasm. The lane finds the
+# workspace package that has it and builds that (`--package uu_fold`).
+bin = "fold"
+vendor_patch = "clis/fold/patches/patch-fold.sh"
+# Let the pinned stable toolchain use the unstable wasip2 feature (rustix
+# needs it), as for coreutils.
+[build.env]
+RUSTC_BOOTSTRAP = "1"
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/fold-component"
