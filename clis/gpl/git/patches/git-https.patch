@@ -260,7 +260,7 @@ built into git as `git remote-http`/`remote-https`, linked with libcurl.
  #endif
  	int ret = wait_or_whine(cmd->pid, cmd->args.v[0], 0);
  	trace2_child_exit(cmd, ret);
-@@ -1371,6 +1497,45 @@
+@@ -1371,6 +1497,60 @@
  
  int start_async(struct async *async)
  {
@@ -273,32 +273,47 @@ built into git as `git remote-http`/`remote-https`, linked with libcurl.
 +		 * caller only writes later (send-pack's receive-status demuxer)
 +		 * must be started after that.
 +		 */
-+		char path[] = "/tmp/git-async-XXXXXX";
++		struct strbuf path = STRBUF_INIT;
 +		int proc_in = async->in > 0 ? async->in : -1, proc_out = -1, fd = -1;
 +		if (async->in < 0) {
 +			errno = ENOSYS;
 +			return -1;
 +		}
 +		if (async->out < 0) {
-+			fd = mkstemp(path);
-+			if (fd < 0)
++			const char *tmpdir = getenv("TMPDIR");
++			if (!tmpdir || !*tmpdir)
++				tmpdir = "/tmp";
++			strbuf_addstr(&path, tmpdir);
++			while (path.len > 0 && path.buf[path.len - 1] == '/')
++				strbuf_setlen(&path, path.len - 1);
++			strbuf_addstr(&path, "/git-async-XXXXXX");
++			fd = mkstemp(path.buf);
++			if (fd < 0) {
++				int saved_errno = errno;
++				strbuf_release(&path);
++				errno = saved_errno;
 +				return -1;
++			}
 +			proc_out = fd;
 +		} else if (async->out > 0) {
 +			proc_out = async->out;
 +		}
 +		async->pid = async->proc(proc_in, proc_out, async->data);
 +		if (fd >= 0) {
-+			async->out = open(path, O_RDONLY);
++			async->out = open(path.buf, O_RDONLY);
 +			if (async->out < 0) {
-+				unlink(path);
++				int saved_errno = errno;
++				unlink(path.buf);
++				strbuf_release(&path);
++				errno = saved_errno;
 +				return -1;
 +			}
 +			/*
 +			 * Removed once its reader closes it, not now: eryx's VFS
 +			 * can't read a file after it's unlinked.
 +			 */
-+			wasi_unlink_on_close(async->out, path);
++			wasi_unlink_on_close(async->out, path.buf);
++			strbuf_release(&path);
 +		}
 +		return 0;
 +	}
@@ -306,7 +321,7 @@ built into git as `git remote-http`/`remote-https`, linked with libcurl.
  	int need_in, need_out;
  	int fdin[2], fdout[2];
  	int proc_in, proc_out;
-@@ -1486,6 +1651,9 @@
+@@ -1486,6 +1666,9 @@
  
  int finish_async(struct async *async)
  {
@@ -316,7 +331,7 @@ built into git as `git remote-http`/`remote-https`, linked with libcurl.
  #ifdef NO_PTHREADS
  	int ret = wait_or_whine(async->pid, "child process", 0);
  
-@@ -1505,6 +1673,13 @@
+@@ -1505,6 +1688,13 @@
  
  int async_with_fork(void)
  {
@@ -330,7 +345,7 @@ built into git as `git remote-http`/`remote-https`, linked with libcurl.
  #ifdef NO_PTHREADS
  	return 1;
  #else
-@@ -1644,7 +1819,7 @@
+@@ -1644,7 +1834,7 @@
  	int nr = 0;
  
  #ifdef __wasi__
