@@ -1,0 +1,40 @@
+# Build manifest for du (`du`) as a WASI (wasip2) component, via the Rust
+# lane. Built by `mise run build-cli -- du`.
+#
+# uutils coreutils' du, on its own: eryx's embedded coreutils (and
+# eryx:coreutils) leave it out, as it doesn't build for wasip2 as it is. The
+# patch (patches/du-wasi.patch) fixes the three things that stop it:
+#   - WASI's stat has no block counts, so disk usage is the apparent size
+#     rounded up to 512-byte blocks. `du` and `du --apparent-size` differ
+#     only by that rounding (and directories count their own reported size);
+#   - WASI has no inodes to dedupe hard links by (eryx's VFS has no links),
+#     so each path counts once per time it's reached;
+#   - wasip2 has no threads, so the results print once the walk is done,
+#     not as it goes.
+
+name = "du"
+description = "du — uutils coreutils' du, apparent sizes in blocks (Rust, wasip2)"
+# SPDX expression for the upstream source, recorded in provenance.json.
+license = "MIT"
+lang = "rust"
+
+[source]
+repo = "https://github.com/uutils/coreutils.git"
+ref = "0.13.0"
+commit = "07b76df463390fd56856725201ae52df5df0a063"
+# Not coreutils' scratch/uutils: that one gets coreutils' patch.
+dir = "scratch/du-uutils"
+
+[build]
+# uu_du's binary → artifact is du.wasm.
+bin = "du"
+vendor_patch = "clis/du/patches/patch-du.sh"
+[build.env]
+RUSTC_BOOTSTRAP = "1"
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/du-component"

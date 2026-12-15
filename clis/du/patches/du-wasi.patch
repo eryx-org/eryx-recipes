@@ -1,0 +1,78 @@
+diff --git a/src/uu/du/src/du.rs b/src/uu/du/src/du.rs
+index 42d9d3a9b..3f4df1ece 100644
+--- a/src/uu/du/src/du.rs
++++ b/src/uu/du/src/du.rs
+@@ -12,7 +12,7 @@ use std::env;
+ use std::ffi::{OsStr, OsString};
+ use std::fs::{self, DirEntry, File, Metadata};
+ use std::io::{self, BufRead, BufReader, Write, stdout};
+-#[cfg(not(windows))]
++#[cfg(unix)]
+ use std::os::unix::fs::MetadataExt;
+ #[cfg(windows)]
+ use std::os::windows::fs::OpenOptionsExt;
+@@ -20,6 +20,7 @@ use std::os::windows::fs::OpenOptionsExt;
+ use std::os::windows::io::AsRawHandle;
+ use std::path::{Path, PathBuf};
+ use std::sync::mpsc;
++#[cfg(not(target_os = "wasi"))]
+ use std::thread;
+ use std::time::SystemTime;
+ use uucore::diagnostics::OptionValue;
+@@ -220,11 +221,24 @@ impl Stat {
+     }
+ }
+ 
+-#[cfg(not(windows))]
++#[cfg(unix)]
+ fn get_blocks(_path: &Path, metadata: &Metadata) -> u64 {
+     metadata.blocks()
+ }
+ 
++// eryx: WASI has no block counts, so count the apparent size in 512-byte
++// blocks, as a filesystem without sparse files or tail packing would.
++#[cfg(target_os = "wasi")]
++fn get_blocks(_path: &Path, metadata: &Metadata) -> u64 {
++    metadata.len().div_ceil(512)
++}
++
++// eryx: no inodes to dedupe hard links by on WASI (eryx's VFS has no links).
++#[cfg(target_os = "wasi")]
++fn get_file_info(_path: &Path, _metadata: &Metadata) -> Option<FileInfo> {
++    None
++}
++
+ // `File::open()` alone cannot open directories on Windows (`CreateFile`
+ // fails with access denied unless `FILE_FLAG_BACKUP_SEMANTICS` is set), so
+ // use that flag explicitly to be able to query directories as well as files.
+@@ -265,7 +279,7 @@ fn get_blocks(path: &Path, _metadata: &Metadata) -> u64 {
+     size_on_disk / 1024 * 2
+ }
+ 
+-#[cfg(not(windows))]
++#[cfg(unix)]
+ #[expect(
+     clippy::unnecessary_wraps,
+     reason = "fn sig must match on all platforms"
+@@ -1243,6 +1257,8 @@ pub fn uumain(args: impl uucore::Args) -> UResult<()> {
+ 
+     // Use separate thread to print output, so we can print finished results while computation is still running
+     let (print_tx, rx) = mpsc::channel::<UResult<StatPrintInfo>>();
++    // eryx: WASI has no threads, so print once the walk is done.
++    #[cfg(not(target_os = "wasi"))]
+     let printing_thread = thread::spawn(move || stat_printer.print_stats(&rx));
+ 
+     // Check existence of path provided in argument
+@@ -1345,9 +1361,12 @@ pub fn uumain(args: impl uucore::Args) -> UResult<()> {
+ 
+     drop(print_tx);
+ 
++    #[cfg(not(target_os = "wasi"))]
+     printing_thread
+         .join()
+         .map_err(|_| USimpleError::new(1, translate!("du-error-printing-thread-panicked")))??;
++    #[cfg(target_os = "wasi")]
++    stat_printer.print_stats(&rx)?;
+ 
+     Ok(())
+ }
