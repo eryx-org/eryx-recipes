@@ -1,0 +1,38 @@
+# Build manifest for uutils' mktemp (`mktemp`) as a WASI (wasip2) component,
+# via the Rust lane. Built by `mise run build-cli -- mktemp`.
+#
+# uutils' `uu_mktemp` crate, at the same pin as coreutils, built on its own:
+# its binary is `mktemp`, a member of the coreutils workspace. Not in
+# coreutils' multicall set, which is fetched from eryx and must match eryx's
+# embedded coreutils. Creates files and directories exclusively (O_EXCL /
+# mkdir) with names from WASI random; the default directory is $TMPDIR, else
+# /tmp.
+
+name = "mktemp"
+description = "uutils mktemp — create temporary files and directories (Rust, wasip2)"
+# SPDX expression for the upstream source, recorded in provenance.json.
+license = "MIT"
+lang = "rust"
+
+[source]
+repo = "https://github.com/uutils/coreutils.git"
+ref = "0.13.0"
+commit = "07b76df463390fd56856725201ae52df5df0a063"
+# Local working copy the driver builds from; fetched on first build. Apart
+# from coreutils' (scratch/uutils), which its own patch changes.
+dir = "scratch/uutils-mktemp"
+
+[build]
+# cargo binary to build (uu_mktemp's) → artifact is mktemp.wasm.
+bin = "mktemp"
+# Let the pinned stable toolchain use the unstable wasip2 feature (rustix
+# needs it), same as the coreutils manifest.
+[build.env]
+RUSTC_BOOTSTRAP = "1"
+
+[cwasm]
+# Loaded as a plain component; the host compiles it on demand.
+enabled = false
+
+[output]
+dir = "scratch/mktemp-component"
