@@ -23,8 +23,10 @@ dir = "scratch/uutils-nl"
 [build]
 # uu_nl's binary → artifact is nl.wasm.
 bin = "nl"
-# Unlike coreutils, no patch: nl's uucore features build on stable wasip2,
-# and uucore's bin! macro flushes stdout before exiting.
+# Unlike coreutils, no wasip2 patch: nl's uucore features build on stable
+# wasip2, and uucore's bin! macro flushes stdout before exiting. Only uucore's
+# locale files are sorted, so rebuilds reproduce.
+vendor_patch = "clis/shared/patches/patch-uucore-locales.sh"
 
 [cwasm]
 # Loaded as a plain component; the host compiles it on demand.
