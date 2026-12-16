@@ -7,6 +7,8 @@ cu() {
 expect "$(cu sort /data/fruit.txt | head -1)" apple
 expect "$(cu wc -l /data/fruit.txt)" 3
 expect "$(cu ls /data)" fruit.txt
+expect "$(echo abcdef | cu fold -w 3 | tail -1)" def
+expect "$(cu mktemp -p /data x.XXXX | cut -c1-8)" /data/x.
 # Character devices read like files (eryx-org/eryx#1102). Preopen the
 # host's /dev for this one read.
 status=0
