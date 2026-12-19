@@ -62,7 +62,7 @@ in a Python 3.15 venv (`PYTHON_VERSION` in `build.py`), cross-compiling for `was
   WASI build, maturin and wasi-wheels say `wasi_0_0_0_wasm32`, which
   doesn't; there's no PEP for WASI tags yet.)
 - It also adds `ERYX_ABI` to the wheel's `.dist-info`, holding the ABI
-  (`cp314-wasip2-sdk34`), which eryx checks before linking the wheel's
+  (`cp315-wasip2-sdk35`), which eryx checks before linking the wheel's
   extension modules, so a wheel for another eryx fails with a clear error.
 - `$SYSROOT` is the sysroot (`include/`, `lib/`, `sysconfig/`).
 - `$NATIVE_DEPS` has the recipe's `native_requires`, unpacked.

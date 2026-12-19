@@ -23,7 +23,7 @@ recipes, the toolchain and the output mounted, and none of this machine's
 environment, as an sdist's build code may not be trustworthy (the agent in
 wheels-agent.yml always uses it).
 
-Needs Python 3.12+ (tarfile's `filter`) and uv; the wheel is built with a Python 3.14
+Needs Python 3.12+ (tarfile's `filter`) and uv; the wheel is built with a Python of eryx's version (`PYTHON_VERSION`)
 that uv provides.
 """
 
