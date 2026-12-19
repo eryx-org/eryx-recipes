@@ -17,7 +17,7 @@ their history; `eryx-org/eryx-run#N` in old commits are its PRs.
 
 - `recipe.toml`, with:
   - `name` and `version`: the PyPI package and the version built. Use a
-    version that has CPython 3.14 Linux wheels on PyPI, as environments
+    version that has CPython 3.15 Linux wheels on PyPI, as environments
     resolve requirements for Linux, then swap in our build.
   - `sdist` and `sha256`: its source distribution on PyPI, from
     `https://pypi.org/pypi/<package>/<version>/json` (`urls`, where
@@ -47,22 +47,22 @@ their history; `eryx-org/eryx-run#N` in old commits are its PRs.
 ## How it builds
 
 `wheels/build.py build` downloads the sdist, checks its hash, and builds it
-in a Python 3.14 venv, cross-compiling for `wasm32-wasip2`:
+in a Python 3.15 venv (`PYTHON_VERSION` in `build.py`), cross-compiling for `wasm32-wasip2`:
 
 - `CC`, `CXX`, `LDSHARED`, `AR` are the wasi-sdk's (`$WASI_SDK_PATH`), the
   version eryx uses (its `mise.toml`'s `wasi_sdk_version`).
 - `CFLAGS`/`CXXFLAGS` add `-fPIC` and the CPython headers; `LDFLAGS` links
-  against eryx's own `libpython3.14.so`, which resolves the C API.
+  against eryx's own `libpython3.15.so`, which resolves the C API.
 - `_PYTHON_SYSCONFIGDATA_NAME`, `_PYTHON_HOST_PLATFORM` and `PYTHONPATH`
   make `sysconfig` describe WASI, so extensions get WASI suffixes.
 - Whatever platform tag the build backend gives the wheel, `build` retags
-  it with the ABI's WASI and wasi-sdk, `wasip2_sdk34_wasm32` for
-  `cp314-wasip2-sdk34` (`platform()`, `wheel tags`), so a wheel says what
+  it with the ABI's WASI and wasi-sdk, `wasip2_sdk35_wasm32` for
+  `cp315-wasip2-sdk35` (`platform()`, `wheel tags`), so a wheel says what
   it links to and pip only picks it for that `--platform`. (CPython's own
   WASI build, maturin and wasi-wheels say `wasi_0_0_0_wasm32`, which
   doesn't; there's no PEP for WASI tags yet.)
 - It also adds `ERYX_ABI` to the wheel's `.dist-info`, holding the ABI
-  (`cp314-wasip2-sdk34`), which eryx checks before linking the wheel's
+  (`cp315-wasip2-sdk35`), which eryx checks before linking the wheel's
   extension modules, so a wheel for another eryx fails with a clear error.
 - `$SYSROOT` is the sysroot (`include/`, `lib/`, `sysconfig/`).
 - `$NATIVE_DEPS` has the recipe's `native_requires`, unpacked.
@@ -178,11 +178,12 @@ environment, which only `main` can use).
 
 The ABI is in three places: the index's path, the wheels' platform tag
 (`wasip2_sdk<N>_wasm32`) and their `ERYX_ABI` marker. It's
-`cp314-wasip2-sdk<N>` (`abi()`):
+`cp315-wasip2-sdk<N>` (`abi()`):
 
-- `cp314`: CPython 3.14.
+- `cp315`: CPython 3.15, `PYTHON_VERSION` in `build.py`. Its extension
+  modules don't load in another CPython version, so moving it is a new ABI too.
 - `wasip2`: eryx's WASI. Its libpython is componentize-py's shared
-  `libpython3.14.so`, and the wheels' `.so` files are dynamic libraries
+  `libpython3.15.so`, and the wheels' `.so` files are dynamic libraries
   linked against it, so they only load in runtimes that link modules the
   same way (eryx, componentize-py), not in CPython's own statically linked
   WASI build, which has no `dlopen`.
@@ -195,23 +196,25 @@ eryx-run's builders install builds for their own `native::ABI`, which reads
 the same version from its eryx submodule; its CI fails if the index has no
 builds for it, so an eryx-run whose eryx moved to a new wasi-sdk before
 `wheels_eryx_rev` here did finds out; it must also pass `platform()`'s tag to pip.
-eryx refuses a wheel whose `ERYX_ABI` isn't its own. Change `ABI_PREFIX` in
-`build.py`, and the prefix in eryx-run's `native.rs` and eryx's, if eryx's
-guest libraries change incompatibly some other way.
+eryx refuses a wheel whose `ERYX_ABI` isn't its own. When eryx moves to another CPython, change `PYTHON_VERSION` in `build.py`
+(and `wheels/sysroot.sh`'s `python_version`), and the prefix in eryx-run's
+`native.rs`; change `ABI_PREFIX` itself if eryx's guest libraries change
+incompatibly some other way.
 
 ## Using the wheels elsewhere
 
 Anything that runs eryx's runtime can install them with pip, for the WASI
 platform, into a directory to use as site-packages. The index is the ABI's,
-`cp314-wasip2-sdk34` for eryx 0.17 on (wasi-sdk 34), with the platform
-tag `wasip2_sdk34_wasm32`. eryx 0.6 to 0.16's are at `cp314-wasip2-sdk33`,
+`cp315-wasip2-sdk35` for eryx 0.18 on (CPython 3.15, wasi-sdk 35), with the
+platform tag `wasip2_sdk35_wasm32`. eryx 0.17's are at `cp314-wasip2-sdk34`
+(tag `wasip2_sdk34_wasm32`), and eryx 0.6 to 0.16's at `cp314-wasip2-sdk33`,
 tagged `wasi_0_0_0_wasm32`.
 
 ```sh
 pip install --target site-packages --only-binary :all: \
-    --python-version 3.14 --implementation cp --abi cp314 \
-    --platform wasip2_sdk34_wasm32 --platform any \
-    --extra-index-url https://wheels.eryx.run/cp314-wasip2-sdk34/simple/ \
+    --python-version 3.15 --implementation cp --abi cp315 \
+    --platform wasip2_sdk35_wasm32 --platform any \
+    --extra-index-url https://wheels.eryx.run/cp315-wasip2-sdk35/simple/ \
     numpy
 ```
 
