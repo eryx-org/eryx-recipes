@@ -37,11 +37,11 @@ flags=(
   -C link-arg=--shared
   -C "link-arg=-L$WASI_SDK_PATH/share/wasi-sysroot/lib/wasm32-wasip2"
   -C "link-arg=-L$SYSROOT/lib"
-  -C link-arg=-lpython3.14
+  -C link-arg=-lpython$PYTHON_VERSION
 )
 export RUSTFLAGS="${flags[*]}"
 export RUSTUP_TOOLCHAIN="$toolchain"
 export PYO3_CROSS_LIB_DIR="$SYSROOT/sysconfig"
-export PYO3_CROSS_PYTHON_VERSION=3.14
+export PYO3_CROSS_PYTHON_VERSION=$PYTHON_VERSION
 
-maturin build --release --target wasm32-wasip2 --interpreter python3.14 --out "$WHEEL_DIR"
+maturin build --release --target wasm32-wasip2 --interpreter python$PYTHON_VERSION --out "$WHEEL_DIR"

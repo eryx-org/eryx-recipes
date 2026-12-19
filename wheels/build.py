@@ -52,11 +52,14 @@ RECIPES = REPO / "wheels"
 # mise.toml (the wasi-sdk version) and the libpython wheels link to
 ERYX = REPO / "scratch/eryx"
 
-# The ABI's prefix (`abi()` adds the wasi-sdk version): CPython 3.14 on
+# The CPython version eryx runs, which wheels build for: their venv, headers,
+# libpython and ABI. build.sh scripts get it as $PYTHON_VERSION.
+PYTHON_VERSION = "3.15"
+# The ABI's prefix (`abi()` adds the wasi-sdk version): CPython 3.15 on
 # eryx's WASI, its libpython and libc. eryx-run's `native::ABI` must match
 # (its CI checks the index has builds for it), so change both together when
 # eryx's guest libraries change incompatibly other than by the wasi-sdk.
-ABI_PREFIX = "cp314-wasip2-sdk"
+ABI_PREFIX = f"cp{PYTHON_VERSION.replace('.', '')}-wasip2-sdk"
 
 # The file in each wheel's .dist-info that names its ABI (`abi()`), which
 # eryx checks before linking the wheel's extension modules
@@ -96,7 +99,7 @@ def abi():
 
 def platform():
     """The platform tag wheels get, whatever their build backend chose: the
-    ABI's WASI and wasi-sdk, `wasip2_sdk34_wasm32` for cp314-wasip2-sdk34
+    ABI's WASI and wasi-sdk, `wasip2_sdk35_wasm32` for cp315-wasip2-sdk35
     (there's no PEP for WASI tags yet). CPython's own WASI build, and so
     maturin and wasi-wheels, say `wasi_0_0_0_wasm32`, which doesn't say what
     a wheel links to: this does, so pip and uv only pick wheels for the eryx
@@ -130,7 +133,7 @@ def inputs(recipe):
 
     add_recipe(recipe)
     for path in (Path(__file__).resolve(), RECIPES / "sysroot.sh",
-                 ERYX / "crates/eryx-runtime/libs/libpython3.14.so.zst"):
+                 ERYX / f"crates/eryx-runtime/libs/libpython{PYTHON_VERSION}.so.zst"):
         add(path)
     return digest.hexdigest()
 
@@ -243,10 +246,10 @@ def build(args):
     for patch in sorted(recipe.glob("*.patch")):
         run("patch", "-p1", "-i", patch, cwd=top)
 
-    # A Python 3.14 venv with the build requirements; the build runs there,
+    # A Python venv of eryx's version with the build requirements; the build runs there,
     # cross-compiling through the sysroot's sysconfig
     venv = work / "venv"
-    run("uv", "venv", "--quiet", "--python", "3.14", venv)
+    run("uv", "venv", "--quiet", "--python", PYTHON_VERSION, venv)
     python = venv / "bin/python"
     run("uv", "pip", "install", "--quiet", "--python", python, "pip", "wheel", *spec.get("requires", []))
 
@@ -261,7 +264,7 @@ def build(args):
             zf.extractall(native_deps)
 
     target = "--target=wasm32-wasip2"
-    flags = f"-fPIC -I{sysroot}/include/python3.14"
+    flags = f"-fPIC -I{sysroot}/include/python{PYTHON_VERSION}"
     env = {
         **os.environ,
         "CC": f"{sdk}/bin/clang {target}",
@@ -271,7 +274,7 @@ def build(args):
         "CFLAGS": flags,
         "CXXFLAGS": flags,
         # Linking to eryx's libpython resolves the C API's symbols
-        "LDFLAGS": f"-shared -L{sysroot}/lib -lpython3.14",
+        "LDFLAGS": f"-shared -L{sysroot}/lib -lpython{PYTHON_VERSION}",
         "AR": f"{sdk}/bin/ar",
         "RANLIB": "true",
         "_PYTHON_SYSCONFIGDATA_NAME": "_sysconfigdata__wasi_wasm32-wasi",
@@ -279,6 +282,7 @@ def build(args):
         "PYTHONPATH": str(sysroot / "sysconfig"),
         "PATH": f"{venv}/bin:{os.environ['PATH']}",
         "SYSROOT": str(sysroot),
+        "PYTHON_VERSION": PYTHON_VERSION,
         "WHEEL_DIR": str(work / "dist"),
         "NATIVE_DEPS": str(native_deps),
         "SOURCE_DATE_EPOCH": epoch,
@@ -334,7 +338,7 @@ def verify(args):
         if spec.get("test_requires"):
             site_packages = Path(work) / "site-packages"
             run("uv", "pip", "install", "--quiet", "--no-deps", "--only-binary", ":all:",
-                "--python-version", "3.14", "--python-platform", "x86_64-unknown-linux-gnu",
+                "--python-version", PYTHON_VERSION, "--python-platform", "x86_64-unknown-linux-gnu",
                 "--target", site_packages, *spec["test_requires"])
             command += ["--site-packages", site_packages]
         # Wheels of its native_requires, which build left beside it

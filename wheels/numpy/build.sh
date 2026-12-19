@@ -27,13 +27,13 @@ args=()
 for arg; do
   case "\$arg" in
     -Wl,--start-group | -Wl,--end-group) ;;
-    -I$host_include) args+=("-I$SYSROOT/include/python3.14") ;;
+    -I$host_include) args+=("-I$SYSROOT/include/python$PYTHON_VERSION") ;;
     *) args+=("\$arg") ;;
   esac
 done
 set -- "\${args[@]}"
 case " \$* " in
-  *" -shared "*) exec ${tool#*:} -fuse-ld=lld "\$@" -L$SYSROOT/lib -lpython3.14 $PWD/libnoexcept.a ;;
+  *" -shared "*) exec ${tool#*:} -fuse-ld=lld "\$@" -L$SYSROOT/lib -lpython$PYTHON_VERSION $PWD/libnoexcept.a ;;
   *" -c "* | *" -E "* | *" -S "*) exec ${tool#*:} "\$@" ;;
   *) exec ${tool#*:} -fuse-ld=lld "\$@" ;;
 esac

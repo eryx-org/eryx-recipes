@@ -65,7 +65,7 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.temp }}/sysroot
-        key: wheels-sysroot-${{ steps.versions.outputs.wasi-sdk }}-${{ hashFiles('wheels/sysroot.sh', 'scratch/eryx/crates/eryx-runtime/libs/libpython3.14.so.zst') }}
+        key: wheels-sysroot-${{ steps.versions.outputs.wasi-sdk }}-${{ hashFiles('wheels/sysroot.sh', 'scratch/eryx/crates/eryx-runtime/libs/libpython3.15.so.zst') }}
 
     - name: Build sysroot
       if: steps.cache-sysroot.outputs.cache-hit != 'true'

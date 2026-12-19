@@ -64,12 +64,13 @@ wasi_sdk_version = "wasi-sdk-34"
 # component-model features a command needs (`run.eryx.command.features`).
 eryx_rev = "e6a020b7d611bb714a648a5f8d6dc4892fd8dffd"
 # The eryx commit the wheels (wheels/) build and are verified against: its
-# mise.toml's wasi-sdk sets their ABI (`cp314-wasip2-sdk<N>`), and its
+# mise.toml's wasi-sdk sets their ABI (`cp315-wasip2-sdk<N>`), and its
 # libpython and runtime are what they link to and load in. A pin of its own,
 # so moving it for the wheels doesn't rebuild every command, and moving
-# eryx_rev for eryx-build doesn't rebuild every wheel. eryx-org/eryx#1300,
-# whose runtime is built with wasi-sdk-34.
-wheels_eryx_rev = "e6a020b7d611bb714a648a5f8d6dc4892fd8dffd"
+# eryx_rev for eryx-build doesn't rebuild every wheel. eryx-org/eryx#1345's
+# branch, whose runtime is CPython 3.15.2 built with wasi-sdk-35: re-pin to
+# its merge commit on main once it lands.
+wheels_eryx_rev = "c74af738146574a6fc41ac5406d1346d7ed9c36c"
 # The eryx commit coreutils' recipe (clis/coreutils.toml and its uucore patch)
 # is fetched from: eryx keeps building it for its embedded coreutils, and we
 # publish the same build. `mise run bump-coreutils` moves it.
@@ -102,7 +103,7 @@ cd scratch 2>/dev/null || { mkdir scratch && cd scratch; }
 if [ "$(cat eryx/rev 2>/dev/null)" = "{{vars.wheels_eryx_rev}}" ]; then
     exit 0
 fi
-for f in mise.toml crates/eryx-runtime/libs/libpython3.14.so.zst; do
+for f in mise.toml crates/eryx-runtime/libs/libpython3.15.so.zst; do
     mkdir -p "eryx/$(dirname "$f")"
     curl -fsSL -o "eryx/$f" "https://raw.githubusercontent.com/eryx-org/eryx/{{vars.wheels_eryx_rev}}/$f"
 done
