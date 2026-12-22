@@ -21,7 +21,7 @@ runs:
     - uses: ./.github/actions/setup-binstall
     - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
       with:
-        version: 2026.12.7
+        version: 2026.12.15
         install_args: rust aqua:bytecodealliance/wasmtime cargo:wasm-tools github:bytecodealliance/wit-bindgen
         cache: false
     - uses: ./.github/actions/eryx-build
