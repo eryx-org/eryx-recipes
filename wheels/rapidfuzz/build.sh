@@ -23,7 +23,7 @@ export LDFLAGS="$LDFLAGS $build/no-exceptions.o"
 #
 # FindPython would otherwise look for the headers of the Python running the
 # build, so they're given explicitly; it doesn't need a libpython to link
-# modules. The module suffix (.cpython-314-wasm32-wasi.so) and the wheel tag
+# modules. The module suffix (.cpython-315-wasm32-wasi.so) and the wheel tag
 # come from the WASI sysconfig that build.py selects.
 #
 # wasi.patch turns off LTO (wasi-sdk's would link a static libc) and
@@ -37,4 +37,4 @@ python -m pip wheel --no-deps --no-build-isolation -w "$WHEEL_DIR" . \
     -Cbuild-dir="$build/cmake" \
     -Cinstall.strip=false \
     -Ccmake.define.CMAKE_TOOLCHAIN_FILE="$WASI_SDK_PATH/share/cmake/wasi-sdk-p2.cmake" \
-    -Ccmake.define.Python_INCLUDE_DIR="$SYSROOT/include/python3.14"
+    -Ccmake.define.Python_INCLUDE_DIR="$SYSROOT/include/python$PYTHON_VERSION"
