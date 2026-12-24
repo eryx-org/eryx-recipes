@@ -12,7 +12,7 @@ fi
 
 # Pinned: the linker below must be able to read the bitcode this rustc emits.
 # Kept at mise.toml's rust (the sandbox doesn't mount it); Renovate bumps both.
-toolchain=1.100.1
+toolchain=1.101.0
 rustup toolchain install --profile minimal --target wasm32-wasip2 "$toolchain"
 host="$(rustc +"$toolchain" -vV | sed -n 's/^host: //p')"
 lld="$(rustc +"$toolchain" --print sysroot)/lib/rustlib/$host/bin/rust-lld"
