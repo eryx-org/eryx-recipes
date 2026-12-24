@@ -142,7 +142,7 @@ jobs:
           # check-versions diffs against the PR's base.
           fetch-depth: 0
       - uses: ./.github/actions/setup-binstall
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           version: 2026.12.15
           install_args: rust
@@ -184,7 +184,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-binstall
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           version: 2026.12.15
           # cargo-about for the notices, wasm-tools for find's smoke check
@@ -288,7 +288,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-binstall
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           version: 2026.12.15
           # wit-bindgen for git's bindings, wasm-tools for its smoke check.
@@ -391,7 +391,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-binstall
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           version: 2026.12.15
           install_args: rust cargo:wasm-tools aqua:bytecodealliance/wasmtime
@@ -497,7 +497,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       registry:
-        image: registry:3@sha256:5632e29d4a6e320ed59c1a137df0eb5180f5902d27f737f7ff0e337b5c4efa04
+        image: registry:3@sha256:b16f50434f3fc0f545c4b340b166b0d80f229c027859729bff1407396d006586
         ports:
           - 5000:5000
     steps:
@@ -505,7 +505,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-binstall
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           version: 2026.12.15
           install_args: rust cargo:wkg aqua:sigstore/cosign aqua:oras-project/oras
@@ -606,7 +606,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/setup-binstall
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           version: 2026.12.15
           install_args: rust cargo:wkg
@@ -670,7 +670,7 @@ jobs:
           # A source offer is made from the commit a command was published
           # from, which a re-run may sign after main has moved on.
           fetch-depth: 0
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
         with:
           version: 2026.12.15
           install_args: aqua:sigstore/cosign aqua:oras-project/oras
