@@ -86,7 +86,7 @@ jobs:
         with:
           persist-credentials: false
       # eryx's mise.toml and libpython: the ABI and libpython are build inputs
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@bc30249b41c81d3b2b854c6d75811b645312ae9f # v5.9.1
         with:
           version: 2026.12.21
           install: false
@@ -156,7 +156,7 @@ jobs:
           persist-credentials: false
 
       # eryx's mise.toml, for the ABI, and libpython, for each wheel's inputs
-      - uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
+      - uses: jdx/mise-action@bc30249b41c81d3b2b854c6d75811b645312ae9f # v5.9.1
         with:
           version: 2026.12.21
           install: false
